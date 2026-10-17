@@ -9,5 +9,5 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $log = Join-Path $root "paper_state\shortlist_$(Get-Date -Format yyyy-MM-dd).log"
 New-Item -ItemType Directory -Force (Join-Path $root "paper_state") | Out-Null
-& "$root\.venv\Scripts\python.exe" -m qbts fetch --intervals 1d 1h 15m 5m *>> $log
-& "$root\.venv\Scripts\python.exe" -m qbts paper-shortlist --broker $Broker --loop --until 16:05 *>> $log
+& "$root\.venv\Scripts\python.exe" -m qbts fetch --intervals 1d 1h 15m 5m *>&1 | Out-File -Append -Encoding utf8 $log
+& "$root\.venv\Scripts\python.exe" -m qbts paper-shortlist --broker $Broker --loop --until 16:05 *>&1 | Out-File -Append -Encoding utf8 $log
