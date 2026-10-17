@@ -168,7 +168,7 @@ This strategy shorts QBTS at the first open after an offering or shelf filing be
 ```powershell
 .venv\Scripts\python -m qbts paper-shortlist                       # one decision for each strategy now
 .venv\Scripts\python -m qbts paper-shortlist --loop --until 16:05  # every 1h bar (plus 09:20 pre-open) until the close
-powershell -ExecutionPolicy Bypass -File scriptsegister_paper_task.ps1   # one-time: run it every weekday at 09:15
+powershell -ExecutionPolicy Bypass -File scripts\register_paper_task.ps1   # one-time: run it every weekday at 09:15
 ```
 Each strategy has its own sim account (`paper_state/sim_<name>_account.json`) so the two never fight over one QBTS position. Decisions go to `paper_state/journal.csv` (the dashboard's Paper journal tab), and each day's log goes to `paper_state/shortlist_<date>.log`. The Alpaca adapter is refused for the shortlist, because one Alpaca paper account holds one net QBTS position. Use one Alpaca paper account per strategy if you move to it.
 
