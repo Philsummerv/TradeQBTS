@@ -176,17 +176,22 @@ def pre_open(t: pd.Timestamp) -> bool:
     return t.weekday() < 5 and (9 * 60 + 15) <= t.hour * 60 + t.minute < 9 * 60 + 30
 
 
-def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: EngineConfig = EngineConfig(),
-         join_existing: bool = False) -> None:
-    """Intraday: wake ~30s after each bar closes during market hours."""
-    if interval not in INTRADAY:
-        raise ValueError("use --once from a scheduler for daily bars (run after 16:05 ET)")
+def _bar_loop(interval: str, step_fn, until: str | None = None) -> None:
+    """Call step_fn() ~30s after each bar closes during market hours, plus once
+    pre-open (09:20 ET) to queue open orders. With `until` ("HH:MM" ET) the loop
+    returns after that time, so a daily scheduled task ends by itself."""
     step = BAR_MINUTES[interval]
+    stop_at = None
+    if until:
+        hh, mm = map(int, until.split(":"))
+        stop_at = now_et().normalize() + pd.Timedelta(hours=hh, minutes=mm)
     while True:
         t = now_et()
+        if stop_at is not None and t >= stop_at:
+            return
         if market_open(t - pd.Timedelta(minutes=1)) or pre_open(t):
             try:
-                run_once(strategy_name, interval, params, broker, cfg, join_existing)
+                step_fn()
             except Exception:
                 log.exception("paper run failed")
         t = now_et()
@@ -196,4 +201,35 @@ def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: E
         pre = t.normalize() + pd.Timedelta(hours=9, minutes=20)
         if t < pre:
             wake = pre
+        if stop_at is not None:
+            wake = min(wake, stop_at)
         time.sleep(max(5.0, (wake - now_et()).total_seconds()))
+
+
+def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: EngineConfig = EngineConfig(),
+         join_existing: bool = False, until: str | None = None) -> None:
+    """Intraday: wake ~30s after each bar closes during market hours."""
+    if interval not in INTRADAY:
+        raise ValueError("use --once from a scheduler for daily bars (run after 16:05 ET)")
+    _bar_loop(interval, lambda: run_once(strategy_name, interval, params, broker, cfg, join_existing), until)
+
+
+def run_shortlist(entries: list[dict], brokers: dict[str, Broker], cfg: EngineConfig = EngineConfig()) -> list[dict]:
+    """One decision for every shortlist entry; data is downloaded once per interval."""
+    rows, fresh = [], set()
+    for e in entries:
+        try:
+            rows.append({"name": e["name"], **run_once(e["strategy"], e["interval"], e.get("params", {}), brokers[e["name"]],
+                                                       cfg, refresh=e["interval"] not in fresh)})
+            fresh.add(e["interval"])
+        except Exception as exc:
+            log.exception("%s failed", e["name"])
+            rows.append({"name": e["name"], "error": f"{type(exc).__name__}: {exc}"})
+    return rows
+
+
+def loop_shortlist(entries: list[dict], brokers: dict[str, Broker], cfg: EngineConfig = EngineConfig(),
+                   until: str | None = None) -> None:
+    steps = sorted({BAR_MINUTES[e["interval"]] for e in entries})
+    interval = next(k for k, v in BAR_MINUTES.items() if v == steps[0])  # wake on the fastest bar
+    _bar_loop(interval, lambda: [log.warning("%s", r) for r in run_shortlist(entries, brokers, cfg)], until)

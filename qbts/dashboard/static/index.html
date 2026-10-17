@@ -115,6 +115,10 @@ td.params { text-align: left; font-family: ui-monospace, Consolas, monospace; fo
     <div><label for="interval">Bars</label><select id="interval"></select></div>
     <div><label for="slip">Slippage bps/side</label><input type="number" id="slip" value="10" min="0" step="1"></div>
   </div>
+  <div class="row">
+    <div><label for="startDate" title="Replay from this date. The backtest still runs on all history (warm indicators, open positions carry in); equity and stats restart at 1.0 here.">Replay from</label><input type="date" id="startDate"></div>
+    <div style="display:flex;align-items:flex-end;gap:4px;padding-bottom:2px"><button class="btn small" data-back="3">3M</button><button class="btn small" data-back="6">6M</button><button class="btn small" data-back="12">1Y</button><button class="btn small" data-back="0">All</button></div>
+  </div>
   <div class="row" style="flex:0">
     <label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--text)"><input type="checkbox" id="holdEarn"> Hold through earnings</label>
   </div>
@@ -288,7 +292,8 @@ function spec(extra = {}) {
   let params;
   try { params = JSON.parse($("#params").value || "{}"); } catch (e) { throw new Error("Parameters are not valid JSON: " + e.message); }
   return { strategy: $("#strategy").value, interval: $("#interval").value, params, slippage_bps: +$("#slip").value, hold_earnings: $("#holdEarn").checked,
-    dilution_lockout_days: +$("#dilLock").value || 0, dilution_exit: $("#dilExit").checked, ...extra };
+    dilution_lockout_days: +$("#dilLock").value || 0, dilution_exit: $("#dilExit").checked,
+    start: $("#startDate").value || null, ...extra };
 }
 function err(m) { $("#err").textContent = m || ""; }
 
@@ -352,7 +357,7 @@ function setupReplay() {
   const n = REPLAY.time.length;
   $("#scrub").max = n; $("#scrub").disabled = false;
   ["#playBtn", "#restartBtn", "#endBtn"].forEach(s => $(s).disabled = false);
-  seek(Math.min(60, n));
+  seek(Math.min(60, Math.max(5, Math.floor(n / 20))));
 }
 
 function bar(i) { const [o, h, l, c] = REPLAY.ohlc[i]; return { time: REPLAY.time[i], open: o, high: h, low: l, close: c }; }
@@ -444,7 +449,7 @@ function tick(ts) {
   if (player.playing) requestAnimationFrame(tick);
 }
 $("#playBtn").onclick = () => play(!player.playing);
-$("#restartBtn").onclick = () => { seek(Math.min(60, REPLAY.time.length)); play(true); };
+$("#restartBtn").onclick = () => { seek(Math.min(60, Math.max(5, Math.floor(REPLAY.time.length / 20)))); play(true); };
 $("#endBtn").onclick = () => { play(false); seek(REPLAY.time.length); price.timeScale().fitContent(); };
 $("#scrub").oninput = e => { play(false); seek(+e.target.value); };
 
@@ -586,6 +591,12 @@ async function loadJournal() {
 $("#reloadJournal").onclick = loadJournal;
 
 init().catch(e => err("Failed to load: " + e));
+document.querySelectorAll("[data-back]").forEach(b => b.addEventListener("click", () => {
+  const m = +b.dataset.back;
+  if (!m) { $("#startDate").value = ""; return; }
+  const d = new Date(); d.setMonth(d.getMonth() - m);
+  $("#startDate").value = d.toISOString().slice(0, 10);
+}));
 </script>
 </body>
 </html>

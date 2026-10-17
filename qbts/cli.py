@@ -87,6 +87,13 @@ def main(argv=None):
     pp.add_argument("--join-existing", action="store_true", help="enter a trade the model is already in")
     pp.add_argument("--best", action="store_true", help="use params from reports/<interval>/best_params.json")
 
+    ps = sub.add_parser("paper-shortlist", help="paper trade every strategy in paper_shortlist.json, one account each")
+    ps.add_argument("--config", default="paper_shortlist.json")
+    ps.add_argument("--broker", choices=["sim", "alpaca"], default="sim")
+    ps.add_argument("--loop", action="store_true", help="keep running every bar during market hours")
+    ps.add_argument("--until", default=None, metavar="HH:MM", help="with --loop: exit after this ET time (e.g. 16:05)")
+    ps.add_argument("--slippage-bps", type=float, default=10.0)
+
     d = sub.add_parser("dashboard", help="local web UI: live backtest replay and walk-forward progress")
     d.add_argument("--port", type=int, default=8050)
     d.add_argument("--no-browser", action="store_true")
@@ -102,6 +109,24 @@ def main(argv=None):
         for iv in a.intervals:
             d = data.load("QBTS", iv)
             print(f"QBTS {iv}: {len(d)} bars {d.index[0]} -> {d.index[-1]}")
+        return
+
+    if a.cmd == "paper-shortlist":
+        from .config import ROOT
+        from .paper.broker import AlpacaBroker, SimBroker
+        from .paper.runner import loop_shortlist, run_shortlist
+
+        conf = json.loads((ROOT / a.config).read_text())
+        entries = conf["strategies"]
+        if a.broker == "alpaca" and len(entries) > 1:
+            sys.exit("one Alpaca paper account holds one net QBTS position: use --broker sim, or one strategy per account")
+        brokers = {e["name"]: AlpacaBroker() if a.broker == "alpaca"
+                   else SimBroker(f"sim_{e['name']}", conf.get("cash", 100_000), a.slippage_bps) for e in entries}
+        cfg = EngineConfig(slippage_bps=a.slippage_bps)
+        if a.loop:
+            loop_shortlist(entries, brokers, cfg, a.until)
+        else:
+            print(json.dumps(run_shortlist(entries, brokers, cfg), indent=2, default=str))
         return
 
     if a.cmd == "dashboard":

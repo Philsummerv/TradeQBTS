@@ -1,0 +1,20 @@
+{
+  "_comment": "Strategies paper traded by `python -m qbts paper-shortlist`. Each gets its own account (sim: paper_state/<name>_account.json). Params come from the latest walk-forward fold; engine fields (dilution_*) are routed to the engine. Re-run the leaderboard and update these by hand, never automatically.",
+  "cash": 100000,
+  "strategies": [
+    {
+      "name": "breakout_plus_1h",
+      "strategy": "breakout_plus",
+      "interval": "1h",
+      "params": {"sma_len": 10, "rvol_th": 3.0, "obv_n": 10, "avwap_len": 252, "vix_max": 22.0, "trail_atr_mult": 2.5,
+                 "take_profit_pct": 0.3, "regime": "self", "regime_len": 100, "peer_confirm": false, "vol_target": 0.8}
+    },
+    {
+      "name": "donchian_1h_dilution",
+      "strategy": "donchian",
+      "interval": "1h",
+      "params": {"entry_n": 10, "exit_n": 5, "trail_atr_mult": 2.0, "allow_short": false,
+                 "dilution_exit": true, "dilution_lockout_days": 20}
+    }
+  ]
+}

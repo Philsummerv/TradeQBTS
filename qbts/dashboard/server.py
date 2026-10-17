@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .. import data, research
+from .. import data, metrics as M, research
 from ..config import PAPER_DIR, REPORTS_DIR
 from ..engine import EngineConfig
 from ..strategies import REGISTRY, for_interval, get
@@ -77,6 +77,7 @@ class RunSpec(BaseModel):
     hold_earnings: bool = False
     dilution_lockout_days: int = 0
     dilution_exit: bool = False
+    start: str | None = None  # replay window start date (YYYY-MM-DD)
     cash: float = 100_000.0
     refresh: bool = False
     kind: str = "walkforward"  # jobs: walkforward | leaderboard
@@ -113,28 +114,39 @@ def backtest(spec: RunSpec):
     cfg = cfg_of(spec)
     res = research.backtest(st, df, spec.params, cfg)
     bh = research.backtest(get("buy_hold"), df, {}, cfg.with_params(dict(dilution_lockout_days=None, dilution_exit=False)))
-    t = epoch(df.index)
-    tr = res.trades.copy()
+    i0 = 0
+    if spec.start:  # replay window: indicators/positions still come from the full history
+        ts = pd.Timestamp(spec.start)
+        ts = ts.tz_localize(df.index.tz) if df.index.tz is not None else ts
+        i0 = int(min(np.searchsorted(df.index, ts), len(df) - 2))
+    view = df.iloc[i0:]
+    base = res.equity.iloc[i0 - 1] if i0 else cfg.initial_cash
+    bbase = bh.equity.iloc[i0 - 1] if i0 else cfg.initial_cash
+    eq, beq = res.equity.iloc[i0:] / base, bh.equity.iloc[i0:] / bbase
+    tr = res.trades[res.trades.exit_time >= view.index[0]].copy() if len(res.trades) else res.trades.copy()
+    btr = bh.trades[bh.trades.exit_time >= view.index[0]] if len(bh.trades) else bh.trades
+    metrics = M.summarize(eq * cfg.initial_cash, tr, res.position.iloc[i0:])
+    bh_metrics = M.summarize(beq * cfg.initial_cash, btr, bh.position.iloc[i0:])
     if len(tr):
         tr["entry_t"] = epoch(pd.DatetimeIndex(tr.entry_time))
         tr["exit_t"] = epoch(pd.DatetimeIndex(tr.exit_time))
         tr["entry_time"] = tr.entry_time.astype(str)
         tr["exit_time"] = tr.exit_time.astype(str)
-    eq0 = cfg.initial_cash
+    t0 = epoch(view.index[:1])[0]
     return clean(dict(
         strategy=st.name, interval=spec.interval, params={**st.defaults, **spec.params},
-        time=t,
-        ohlc=df[["open", "high", "low", "close"]].round(4).values.tolist(),
-        volume=df["volume"].tolist(),
-        equity=(res.equity / eq0).round(6).tolist(),
-        bh=(bh.equity / eq0).round(6).tolist(),
-        position=np.sign(res.position).tolist(),
-        stop=res.stop_level.round(4).tolist() if res.stop_level is not None else [],
+        time=epoch(view.index),
+        ohlc=view[["open", "high", "low", "close"]].round(4).values.tolist(),
+        volume=view["volume"].tolist(),
+        equity=eq.round(6).tolist(),
+        bh=beq.round(6).tolist(),
+        position=np.sign(res.position.iloc[i0:]).tolist(),
+        stop=res.stop_level.iloc[i0:].round(4).tolist() if res.stop_level is not None else [],
         trades=tr.to_dict("records"),
-        metrics=research.evaluate(res),
-        bh_metrics=research.evaluate(bh),
-        earnings=_earnings_bars(df),
-        dilution=_dilution_bars(df),
+        metrics=metrics,
+        bh_metrics=bh_metrics,
+        earnings=[x for x in _earnings_bars(df) if x >= t0],
+        dilution=[x for x in _dilution_bars(df) if x >= t0],
     ))
 
 

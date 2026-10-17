@@ -159,6 +159,21 @@ This strategy shorts QBTS at the first open after an offering or shelf filing be
 
 ## Paper trading
 
+### Current shortlist (`paper_shortlist.json`)
+| account | strategy | bars | rules |
+|---|---|---|---|
+| `breakout_plus_1h` | breakout_plus | 1h | latest walk-forward params, no dilution rule |
+| `donchian_1h_dilution` | donchian | 1h | entry 10 / exit 5 / 2×ATR trail, plus dilution exit and a 20-session lockout |
+
+```powershell
+.venv\Scripts\python -m qbts paper-shortlist                       # one decision for each strategy now
+.venv\Scripts\python -m qbts paper-shortlist --loop --until 16:05  # every 1h bar (plus 09:20 pre-open) until the close
+powershell -ExecutionPolicy Bypass -File scriptsegister_paper_task.ps1   # one-time: run it every weekday at 09:15
+```
+Each strategy has its own sim account (`paper_state/sim_<name>_account.json`) so the two never fight over one QBTS position. Decisions go to `paper_state/journal.csv` (the dashboard's Paper journal tab), and each day's log goes to `paper_state/shortlist_<date>.log`. The Alpaca adapter is refused for the shortlist, because one Alpaca paper account holds one net QBTS position. Use one Alpaca paper account per strategy if you move to it.
+
+To watch a recent window in the dashboard, set **Replay from** (or click 3M / 6M / 1Y). The backtest still runs on all history, so indicators are warmed up and open positions carry in; equity and stats restart at 1.0 on that date. `reports/paper_shortlist_last6m.png` is that replay for the shortlist over Apr–Oct 2026: QBTS −45%, breakout_plus +32% (max DD −4%), donchian + dilution rules +46% (max DD −18%). Those parameters were chosen with data that includes this window, so treat it as a demonstration, not out-of-sample evidence.
+
 - **SimBroker** (default): a local JSON account in `paper_state/`, filled at the last close plus slippage. It's for testing the plumbing.
 - **SEC filings:** EDGAR requires a contact in the User-Agent. Set `SEC_USER_AGENT="TradeQBTS you@example.com"` in `.env`. Without it, the existing `data/filings_QBTS.csv` is reused and the lockout sees no new filings. When dilution options are on, the paper runner also checks for filings accepted after the last bar, so an offering filed at 20:30 is sold at the next open.
 - **Alpaca paper** (a real simulated market, free): copy `.env.example` to `.env`, add your paper keys, then use `--broker alpaca`. The adapter refuses to use any endpoint that isn't paper. Entries are sent with a one-triggers-other (OTO) protective stop.
