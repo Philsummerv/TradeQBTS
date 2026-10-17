@@ -98,7 +98,6 @@ def main(argv=None):
 
     if a.cmd == "dashboard":
         from .dashboard.server import serve
-        print(f"QBTS Lab on http://127.0.0.1:{a.port}  (Ctrl+C to stop)")
         serve(port=a.port, open_browser=not a.no_browser)
         return
 

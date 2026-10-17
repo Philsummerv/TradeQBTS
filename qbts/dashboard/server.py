@@ -239,10 +239,44 @@ def saved_leaderboard(interval: str):
     return clean(pd.read_csv(path).to_dict("records"))
 
 
+def _port_free(host: str, port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        return sock.connect_ex((host, port)) != 0
+
+
+def _is_dashboard(host: str, port: int) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/api/meta", timeout=2) as r:
+            return r.status == 200 and b"strategies" in r.read()
+    except Exception:
+        return False
+
+
 def serve(host: str = "127.0.0.1", port: int = 8050, open_browser: bool = True):
     import uvicorn
     import webbrowser
 
+    if not _port_free(host, port):
+        if _is_dashboard(host, port):
+            print(f"QBTS Lab is already running on http://{host}:{port} - opening it.")
+            if open_browser:
+                webbrowser.open(f"http://{host}:{port}")
+            return
+        busy = port
+        while not _port_free(host, port) and port < busy + 20:
+            port += 1
+        print(f"Port {busy} is used by another program; using {port} instead.")
+    url = f"http://{host}:{port}"
+    print(f"QBTS Lab on {url}  (Ctrl+C to stop)")
     if open_browser:
-        threading.Timer(1.2, lambda: webbrowser.open(f"http://{host}:{port}")).start()
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+        t = threading.Timer(1.2, lambda: webbrowser.open(url))
+        t.daemon = True
+        t.start()
+    try:
+        uvicorn.run(app, host=host, port=port, log_level="warning")
+    except KeyboardInterrupt:
+        pass
