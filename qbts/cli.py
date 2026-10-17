@@ -26,7 +26,8 @@ def _params(items: list[str] | None) -> dict:
 
 def _cfg(a) -> EngineConfig:
     return EngineConfig(initial_cash=a.cash, slippage_bps=a.slippage_bps,
-                        earnings_flat_days=None if a.hold_earnings else 1)
+                        earnings_flat_days=None if a.hold_earnings else 1,
+                        dilution_lockout_days=a.dilution_lockout or None, dilution_exit=a.dilution_exit)
 
 
 def _fmt(m: dict) -> str:
@@ -43,6 +44,10 @@ def main(argv=None):
 
     sub.add_parser("list", help="list strategies")
 
+    dl = sub.add_parser("dilution", help="SEC offering/shelf filings and how QBTS traded after them")
+    dl.add_argument("--kinds", nargs="+", default=["offering", "shelf"], choices=["offering", "shelf", "resale"])
+    dl.add_argument("--refresh", action="store_true", help="re-download filings from EDGAR")
+
     def common(p, strategy=True):
         if strategy:
             p.add_argument("strategy")
@@ -51,6 +56,9 @@ def main(argv=None):
         p.add_argument("--cash", type=float, default=100_000)
         p.add_argument("--slippage-bps", type=float, default=10.0)
         p.add_argument("--hold-earnings", action="store_true", help="do not flatten before earnings")
+        p.add_argument("--dilution-lockout", type=int, default=0, metavar="N",
+                       help="no new longs for N sessions after an SEC offering/shelf filing")
+        p.add_argument("--dilution-exit", action="store_true", help="sell longs at the open after a dilution filing")
         p.add_argument("--refresh", action="store_true", help="re-download data first")
 
     b = sub.add_parser("backtest", help="single backtest with given params")
@@ -99,6 +107,21 @@ def main(argv=None):
     if a.cmd == "dashboard":
         from .dashboard.server import serve
         serve(port=a.port, open_browser=not a.no_browser)
+        return
+
+    if a.cmd == "dilution":
+        filings = data.load_filings(refresh=a.refresh)
+        ev, summ = research.dilution_event_study(data.build_dataset("1d"), filings, tuple(a.kinds))
+        out = REPORTS_DIR / "dilution_event_study.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(f"# Dilution event study (QBTS, daily)\n\nkinds: {', '.join(a.kinds)}\n\n"
+                       f"## Events\n\n{ev.round(4).to_markdown(index=False)}\n\n"
+                       f"## Summary vs all days\n\n{summ.round(4).to_markdown(index=False)}\n")
+        with pd.option_context("display.width", 250, "display.max_columns", 30):
+            print(ev.round(3).to_string(index=False))
+            print()
+            print(summ.round(3).to_string(index=False))
+        print(f"\nwritten {out}")
         return
 
     if a.cmd == "list":

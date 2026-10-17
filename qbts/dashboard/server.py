@@ -75,6 +75,8 @@ class RunSpec(BaseModel):
     params: dict = {}
     slippage_bps: float = 10.0
     hold_earnings: bool = False
+    dilution_lockout_days: int = 0
+    dilution_exit: bool = False
     cash: float = 100_000.0
     refresh: bool = False
     kind: str = "walkforward"  # jobs: walkforward | leaderboard
@@ -83,7 +85,8 @@ class RunSpec(BaseModel):
 
 def cfg_of(spec: RunSpec) -> EngineConfig:
     return EngineConfig(initial_cash=spec.cash, slippage_bps=spec.slippage_bps,
-                        earnings_flat_days=None if spec.hold_earnings else 1)
+                        earnings_flat_days=None if spec.hold_earnings else 1,
+                        dilution_lockout_days=spec.dilution_lockout_days or None, dilution_exit=spec.dilution_exit)
 
 
 @app.get("/")
@@ -109,7 +112,7 @@ def backtest(spec: RunSpec):
     df = dataset(spec.interval, spec.refresh)
     cfg = cfg_of(spec)
     res = research.backtest(st, df, spec.params, cfg)
-    bh = research.backtest(get("buy_hold"), df, {}, cfg)
+    bh = research.backtest(get("buy_hold"), df, {}, cfg.with_params(dict(dilution_lockout_days=None, dilution_exit=False)))
     t = epoch(df.index)
     tr = res.trades.copy()
     if len(tr):
@@ -131,6 +134,7 @@ def backtest(spec: RunSpec):
         metrics=research.evaluate(res),
         bh_metrics=research.evaluate(bh),
         earnings=_earnings_bars(df),
+        dilution=_dilution_bars(df),
     ))
 
 
@@ -144,6 +148,15 @@ def _earnings_bars(df: pd.DataFrame) -> list[int]:
     days = (hit.tz_localize(None) if hit.tz is not None else hit).normalize()
     first = pd.Series(hit, index=days).groupby(level=0).first()
     return epoch(pd.DatetimeIndex(list(first)))
+
+
+def _dilution_bars(df: pd.DataFrame) -> list[int]:
+    """First bar that trades on each dilution filing (reaction session)."""
+    if "days_since_dilution" not in df:
+        return []
+    d = df["days_since_dilution"]
+    hit = df.index[(d == 0) & (d.shift(1) != 0)]
+    return epoch(pd.DatetimeIndex(hit)) if len(hit) else []
 
 
 # ---------------------------------------------------------------- jobs (SSE)

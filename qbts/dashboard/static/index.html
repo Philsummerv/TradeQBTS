@@ -118,6 +118,10 @@ td.params { text-align: left; font-family: ui-monospace, Consolas, monospace; fo
   <div class="row" style="flex:0">
     <label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--text)"><input type="checkbox" id="holdEarn"> Hold through earnings</label>
   </div>
+  <div class="row">
+    <div><label for="dilLock" title="No new longs for N sessions after an SEC offering or shelf filing (0 = off)">Dilution lockout (sessions)</label><input type="number" id="dilLock" value="0" min="0" step="1"></div>
+    <div style="display:flex;align-items:flex-end"><label style="display:flex;gap:6px;align-items:center;margin:0 0 8px;color:var(--text)" title="Sell longs at the first open after a filing becomes public"><input type="checkbox" id="dilExit"> Exit on filing</label></div>
+  </div>
   <div>
     <div class="row" style="justify-content:space-between"><label for="params" style="margin:0">Parameters (JSON)</label>
       <span style="flex:0;display:flex;gap:4px"><button class="btn small" id="useBest">Best</button><button class="btn small" id="useDefault">Defaults</button></span></div>
@@ -146,7 +150,7 @@ td.params { text-align: left; font-family: ui-monospace, Consolas, monospace; fo
     </div>
     <div class="kpis" id="kpis"></div>
     <div class="card">
-      <div class="legend"><span><i style="background:var(--up)"></i>QBTS candles</span><span>▲ entry ● exit (label = trade return)</span><span><i style="background:var(--warn)"></i>working stop</span><span>E = earnings day</span></div>
+      <div class="legend"><span><i style="background:var(--up)"></i>QBTS candles</span><span>▲ entry ● exit (label = trade return)</span><span><i style="background:var(--warn)"></i>working stop</span><span>E = earnings day</span><span>D = SEC dilution filing</span></div>
       <div class="chartbox"><div id="priceChart" class="chart"></div><div class="tooltip" id="priceTip"></div></div>
     </div>
     <div class="card">
@@ -283,7 +287,8 @@ function setParams(src) {
 function spec(extra = {}) {
   let params;
   try { params = JSON.parse($("#params").value || "{}"); } catch (e) { throw new Error("Parameters are not valid JSON: " + e.message); }
-  return { strategy: $("#strategy").value, interval: $("#interval").value, params, slippage_bps: +$("#slip").value, hold_earnings: $("#holdEarn").checked, ...extra };
+  return { strategy: $("#strategy").value, interval: $("#interval").value, params, slippage_bps: +$("#slip").value, hold_earnings: $("#holdEarn").checked,
+    dilution_lockout_days: +$("#dilLock").value || 0, dilution_exit: $("#dilExit").checked, ...extra };
 }
 function err(m) { $("#err").textContent = m || ""; }
 
@@ -342,6 +347,7 @@ function setupReplay() {
     markersAll.push({ time: t.exit_t, kind: "exit", t });
   });
   REPLAY.earnings.forEach(e => markersAll.push({ time: e, kind: "earn" }));
+  (REPLAY.dilution || []).forEach(e => markersAll.push({ time: e, kind: "dil" }));
   markersAll.sort((a, b) => a.time - b.time);
   const n = REPLAY.time.length;
   $("#scrub").max = n; $("#scrub").disabled = false;
@@ -386,6 +392,7 @@ function renderMarkers() {
   for (const x of markersAll) {
     if (x.time > now) break;
     if (x.kind === "earn") m.push({ time: x.time, position: "aboveBar", color: css("--muted"), shape: "square", text: "E" });
+    else if (x.kind === "dil") m.push({ time: x.time, position: "aboveBar", color: css("--down"), shape: "square", text: "D" });
     else if (x.kind === "entry") m.push({ time: x.time, position: x.t.side > 0 ? "belowBar" : "aboveBar", color: css("--s1"), shape: x.t.side > 0 ? "arrowUp" : "arrowDown", text: x.t.side > 0 ? "L" : "S" });
     else if (x.t.reason !== "open") m.push({ time: x.time, position: x.t.side > 0 ? "aboveBar" : "belowBar", color: x.t.pnl > 0 ? css("--good") : css("--bad"), shape: "circle", text: (x.t.ret > 0 ? "+" : "") + (x.t.ret * 100).toFixed(1) + "%" });
   }

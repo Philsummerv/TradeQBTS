@@ -12,6 +12,7 @@ def test_runner_enters_on_fresh_signal_and_exits(tmp_path, monkeypatch):
     df = synth(60)
     df.index = pd.bdate_range("2025-01-02", periods=60)
     monkeypatch.setattr(R, "build_dataset", lambda interval, refresh=True: df)
+    monkeypatch.setattr(R, "load_filings", lambda sym: pd.DataFrame(columns=["accepted", "kind"]))
     state = {"t": 1}
 
     def fn(d, **_):

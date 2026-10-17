@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import INTRADAY, PAPER_DIR, TICKER, TZ
-from ..data import build_dataset
+from ..data import bar_times, build_dataset, dilution_times, load_filings
 from ..engine import EngineConfig
 from ..features import atr
 from ..research import backtest
@@ -45,6 +45,15 @@ def drop_incomplete_bar(df: pd.DataFrame, interval: str, now: pd.Timestamp | Non
         return df.iloc[:-1] if end > now else df
     is_today = last.date() == now.date()
     return df.iloc[:-1] if is_today and (now.hour * 60 + now.minute) < 16 * 60 + 5 else df
+
+
+def unseen_dilution(df: pd.DataFrame, interval: str, now: pd.Timestamp | None = None) -> pd.DatetimeIndex:
+    """Dilution filings accepted after the last bar started. The engine acts on
+    a filing at the NEXT bar's open, which does not exist yet in a live run."""
+    now = now or now_et()
+    t = dilution_times(load_filings(TICKER))
+    start = bar_times(df.index[-1:], interval)[0][0]
+    return t[(t > start) & (t <= now)]
 
 
 def journal(row: dict) -> None:
@@ -75,6 +84,10 @@ def run_once(strategy_name: str, interval: str, params: dict, broker: Broker,
         broker.mark(TICKER, price)
     cur = broker.position(TICKER)
     cur_side = int(np.sign(cur))
+    dil_note = None
+    if model_side > 0 and (ecfg.dilution_exit or (fresh and ecfg.dilution_lockout_days)) and len(unseen_dilution(df, interval)):
+        dil_note = "dilution_exit" if cur_side > 0 else "dilution_skip"  # filing landed after the last bar
+        model_side, fresh = 0, False
     action, qty = "hold", 0.0
 
     if model_side != cur_side:
@@ -106,6 +119,8 @@ def run_once(strategy_name: str, interval: str, params: dict, broker: Broker,
     elif cur != 0 and fs["stop"] is not None and np.isfinite(fs["stop"]):
         broker.set_stop(TICKER, cur, float(fs["stop"]))
         action = "update_stop"
+    if dil_note and action in ("exit", "hold"):
+        action = dil_note
 
     row = dict(
         run_time=now_et().isoformat(timespec="seconds"), strategy=strategy_name, interval=interval,

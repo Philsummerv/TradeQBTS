@@ -9,6 +9,10 @@ Timing model (no lookahead):
   * Calendar-driven exits (end-of-day flat, earnings blackout, max hold) fill
     at the close of the bar on which they trigger, since they are known in
     advance and can be sent as market-on-close orders.
+  * Dilution (SEC offering/shelf filings): no new longs for
+    `dilution_lockout_days` sessions after a filing's reaction day; with
+    `dilution_exit` an open long is sold at the first open after the filing
+    became public (filings land after the close, so this is the gap open).
 
 Strategy output (DataFrame aligned to the data index):
   target : 1 long, -1 short, 0 flat, NaN = keep current state
@@ -42,6 +46,8 @@ class EngineConfig:
     take_profit_pct: float | None = None
     atr_len: int = 14
     earnings_flat_days: int | None = 1  # flatten at close when 1 <= days_to_earnings <= this
+    dilution_lockout_days: int | None = None  # block new longs while days_since_dilution < this
+    dilution_exit: bool = False         # sell longs at the first open after a dilution filing
     integer_shares: bool = True
     bars_per_year: float | None = None  # inferred if None
 
@@ -86,6 +92,9 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, cfg: EngineConfig = EngineConfig())
     s_tp = sig["tp"].to_numpy(float) if "tp" in sig else np.full(n, np.nan)
     s_size = sig["size"].to_numpy(float) if "size" in sig else np.ones(n)
     dte = df["days_to_earnings"].to_numpy(float) if "days_to_earnings" in df else np.full(n, np.nan)
+    dsd = df["days_since_dilution"].to_numpy(float) if "days_since_dilution" in df else np.full(n, np.nan)
+    dil_open = df["dilution_at_open"].to_numpy(bool) if "dilution_at_open" in df else np.zeros(n, dtype=bool)
+    lock = cfg.dilution_lockout_days or 0
     last_bar = is_last_bar_of_session(df.index) if cfg.eod_flat else np.zeros(n, dtype=bool)
     bpy = cfg.bars_per_year or infer_bars_per_year(df.index)
     slip = cfg.slippage_bps / 1e4
@@ -151,12 +160,16 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, cfg: EngineConfig = EngineConfig())
         if pending is not None:
             p_t, p_stop, p_tp, p_size = pending
             pending = None
+            if p_t > 0 and dil_open[i] and (lock or cfg.dilution_exit):
+                p_t = 0.0  # filing landed overnight: cancel the buy
             cur = np.sign(shares)
             if p_t != cur:
                 if cur != 0:
                     close_pos(i, o[i], "signal")
                 if p_t != 0:
                     open_pos(i, int(p_t), o[i], p_stop, p_tp, p_size)
+        if cfg.dilution_exit and dil_open[i] and shares > 0:
+            close_pos(i, o[i], "dilution")
 
         # 2) intrabar stop / take-profit
         if shares > 0:
@@ -175,6 +188,7 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, cfg: EngineConfig = EngineConfig())
 
         # 3) calendar exits at the close
         earn_block = cfg.earnings_flat_days is not None and np.isfinite(dte[i]) and 1 <= dte[i] <= cfg.earnings_flat_days
+        dil_block = lock > 0 and np.isfinite(dsd[i]) and dsd[i] < lock
         if shares != 0:
             if last_bar[i]:
                 close_pos(i, c[i], "eod")
@@ -203,6 +217,8 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, cfg: EngineConfig = EngineConfig())
             cur = np.sign(shares)
             if t != 0 and t != cur and (earn_block or last_bar[i]):
                 t = 0.0  # no new exposure into the event / overnight
+            if t > 0 and cur <= 0 and dil_block:
+                t = 0.0  # no new longs while fresh supply is hitting the tape
             if t != cur:
                 # on the final bar this surfaces in final_state for live trading
                 pending = (t, s_stop[i], s_tp[i], s_size[i])

@@ -239,3 +239,62 @@ def write_report(interval: str, lb: pd.DataFrame, wfs: dict[str, WalkForward], d
         plt.close(fig)
     except Exception as exc:
         log.warning("plot failed: %s", exc)
+
+
+# ---------------------------------------------------------------- dilution event study
+
+def dilution_event_study(daily: pd.DataFrame, filings: pd.DataFrame, kinds=("offering", "shelf"),
+                         horizons=(1, 5, 10, 20)) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """How QBTS traded around each dilution filing (daily bars).
+
+    Events are grouped by reaction day (the session that first trades on the
+    news). For each: the return into the event, the gap at the reaction open,
+    the reaction-day return, and forward returns from the reaction-day CLOSE.
+    The summary compares event means with the unconditional mean over every
+    day for the same window, and subtracts the peer-basket move (IONQ/RGTI)
+    to strip out sector swings.
+    """
+    from .data import add_dilution_columns, dilution_times
+
+    d = add_dilution_columns(daily[["open", "high", "low", "close"]].join(
+        daily[[c for c in ("ionq_close", "rgti_close") if c in daily]]), dilution_times(filings, kinds), "1d")
+    c, o = d["close"], d["open"]
+    basket = d[[x for x in ("ionq_close", "rgti_close") if x in d]].pct_change().mean(axis=1) if "ionq_close" in d else None
+    react = d.index[d["days_since_dilution"].eq(0) & d["days_since_dilution"].shift(1).ne(0)]
+    f = filings[filings["kind"].isin(kinds)].copy()
+    f["accepted"] = pd.to_datetime(f["accepted"])
+    rows = []
+    for t in react:
+        i = d.index.get_loc(t)
+        if i < 5:
+            continue
+        mine = f[(f["accepted"] <= t + pd.Timedelta(hours=16)) & (f["accepted"] > d.index[i - 1] + pd.Timedelta(hours=16))]
+        r = dict(reaction_day=t.date(), forms=" ".join(sorted(set(mine["form"]))),
+                 accepted=mine["accepted"].min().strftime("%m-%d %H:%M") if len(mine) else "",
+                 ret_prior5=c.iloc[i - 1] / c.iloc[i - 6] - 1, gap=o.iloc[i] / c.iloc[i - 1] - 1,
+                 day0=c.iloc[i] / c.iloc[i - 1] - 1)
+        for h in horizons:
+            if i + h < len(d):
+                r[f"fwd{h}"] = c.iloc[i + h] / c.iloc[i] - 1
+                if basket is not None:
+                    r[f"fwd{h}_xpeer"] = r[f"fwd{h}"] - ((1 + basket.iloc[i + 1:i + h + 1]).prod() - 1)
+        rows.append(r)
+    ev = pd.DataFrame(rows)
+    summ = []
+    for col in ["gap", "day0", *[f"fwd{h}" for h in horizons], *[f"fwd{h}_xpeer" for h in horizons]]:
+        if col not in ev:
+            continue
+        if col == "gap":
+            base = o / c.shift(1) - 1
+        elif col == "day0":
+            base = c.pct_change()
+        else:
+            h = int(col[3:].split("_")[0])
+            base = c.shift(-h) / c - 1
+            if col.endswith("xpeer") and basket is not None:
+                base = base - ((1 + basket).rolling(h).apply(np.prod, raw=True).shift(-h) - 1)
+        x = ev[col].dropna()
+        summ.append(dict(window=col, events=len(x), mean=x.mean(), median=x.median(), hit_rate_down=(x < 0).mean(),
+                         all_days_mean=base.mean(), t_stat=(x.mean() - base.mean()) / (x.std(ddof=1) / np.sqrt(len(x)))
+                         if len(x) > 2 else np.nan))
+    return ev, pd.DataFrame(summ)

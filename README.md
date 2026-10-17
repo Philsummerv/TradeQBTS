@@ -9,7 +9,8 @@ strategies on QBTS. The original Gemini spec and starter code are in
 
 ```powershell
 python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python -m qbts fetch                         # QBTS + IONQ/RGTI/QUBT + QQQ/IWM/VIX + earnings
+.venv\Scripts\python -m qbts fetch                         # QBTS + IONQ/RGTI/QUBT + QQQ/IWM/VIX + earnings + SEC filings
+.venv\Scripts\python -m qbts dilution                      # how QBTS traded after each offering/shelf filing
 .venv\Scripts\python -m qbts list                          # strategies and grid sizes
 .venv\Scripts\python -m qbts backtest rsi2 --interval 1d -p entry_th=5 --trades
 .venv\Scripts\python -m qbts sweep donchian --interval 1h  # in-sample sensitivity only
@@ -29,14 +30,16 @@ A local web app (FastAPI and TradingView lightweight-charts) with four tabs:
 - **Leaderboard:** every strategy's walk-forward runs live with a progress bar. The equity lines grow fold by fold and the results table fills in as each strategy completes. When the run finishes it rewrites `reports/<interval>/` and `best_params.json`.
 - **Paper journal:** the `paper_state/journal.csv` decisions, newest first.
 
-Common flags: `--slippage-bps 10`, `--hold-earnings`, `--cash 100000`, `--refresh`, `-p key=value`.
+Common flags: `--slippage-bps 10`, `--hold-earnings`, `--dilution-lockout 20`, `--dilution-exit`, `--cash 100000`, `--refresh`, `-p key=value`.
+The sidebar has the same dilution controls, and the replay chart marks each filing's reaction session with a red **D**.
 
 ## Architecture
 
 ```
 qbts/
   data.py        yfinance download -> parquet cache (merged, so intraday history grows each fetch)
-                 build_dataset(): QBTS OHLCV + peer closes + VIX + days_to_earnings
+                 build_dataset(): QBTS OHLCV + peer closes + VIX + days_to_earnings + days_since_dilution
+                 fetch_filings(): every QBTS EDGAR filing -> data/filings_QBTS.csv
   features.py    causal indicators: RSI, ATR, Bollinger z/%B, RVOL (incl. time-of-day), OBV slope,
                  52w-low anchored VWAP, session VWAP, peer-basket residual
   strategies/    swing.py (1d/1h): buy_hold, gemini_mr, gemini_breakout, breakout_plus, rsi2,
@@ -58,6 +61,7 @@ scripts/         paper_daily.ps1 (Task Scheduler, after close), paper_intraday.p
 - **Costs:** 10 bps slippage per side by default, plus a 2x cost column in every leaderboard. Shorts pay a 15% annual borrow fee.
 - **Earnings:** positions are closed at the close of the session before each report, and no new entries are opened into it. `--hold-earnings` turns this off. Buy & hold always holds through earnings.
 - **Data:** only data from the 2022-08-08 listing onward is used. Rows before that are SPAC-shell prices.
+- **Dilution filings:** a filing counts from its EDGAR acceptance time, the moment it became public. A bar only "knows" filings accepted before its close, and the earliest exit is the next bar's open. Most QBTS offerings are filed between 20:00 and 22:00 ET, so that exit is the gap open.
 - **Parameter choice:** parameters are picked only by walk-forward, never by the full-sample sweep. Parameters chosen on window N are traded unseen on window N+1, and the out-of-sample (OOS) windows are joined into one equity curve.
 - **Overfitting checks:** Deflated Sharpe (adjusted for the number of strategies compared), a 90% bootstrap CI on Sharpe, the median Sharpe across the whole grid, and how often folds pick the same parameters.
 - **Paper = backtest:** the live runner replays the same engine over recent bars and trades towards its final state. Paper trading therefore can't drift from the tested logic. By default it only enters on a fresh signal and never joins a trade late.
@@ -70,7 +74,7 @@ scripts/         paper_daily.ps1 (Task Scheduler, after close), paper_intraday.p
 | 2. Baseline sweep | walk-forward leaderboard on 1d / 1h / 15m / 5m | done (results below) |
 | 3. Shortlist | ≥ 0.5 OOS Sharpe after 2x costs, CI not far below 0, broad grid support, sensible DD | in progress |
 | 4. Forward test | 4-8 weeks of paper trading for the shortlist; compare journal vs backtest expectation | next |
-| 5. Refine | regime filter (QQQ/IWM trend, VIX), dilution lockout from SEC EDGAR S-3/424B feed, ensembles, position sizing by vol target | backlog |
+| 5. Refine | regime filter and vol-target sizing (round 2, done), SEC dilution lockout (round 3, done), short-after-offering, ensembles | in progress |
 | 6. Intraday data | keep running `fetch` weekly (5m history only goes back 60 days); optionally add Alpaca/Polygon bars for years of minute data | ongoing |
 
 ## First results (data through 2026-10-16)
@@ -108,6 +112,31 @@ This is `gemini_breakout` with three optional filters, each chosen per fold by w
 - On daily bars it trades too rarely (7 OOS trades) to judge.
 - Caveat: I designed this variant *after* seeing round 1, on the same history, so its OOS Sharpe is somewhat optimistic. DSR is 0.55, still not significant. Forward paper trading is the real test.
 
+### Round 3: SEC dilution lockout (2026-10-17)
+`python -m qbts dilution` pulls every D-Wave EDGAR filing. It counts 13 dilution events since listing: ATM/offering 424B5s, selling-holder 424B7s, and new S-3/S-1 shelves. The 107 resale 424B3 supplements are excluded because QBTS files one with nearly every 8-K. How QBTS traded around those 13 events (`reports/dilution_event_study.md`):
+
+| window | after a filing | an average day |
+|---|---|---|
+| reaction day (prev close → close) | −6.7% (down 10 of 13) | +0.4% |
+| next 20 sessions | −13.0% (down 11 of 13) | +12.5% |
+| next 20 sessions minus IONQ/RGTI | −14.4% | +2.3% |
+
+Two engine options act on this. `--dilution-exit` sells longs at the first open after a filing. `--dilution-lockout N` blocks new longs for N sessions. The walk-forward OOS Sharpe for four settings fixed in advance (`reports/dilution_compare.csv`):
+
+| strategy | off | exit | exit + lock 10 | exit + lock 20 |
+|---|---|---|---|---|
+| buy_hold 1h | 1.57 (DD −77%) | 1.61 | 1.72 | **1.78 (DD −66%)** |
+| donchian 1h | 0.97 (DD −57%) | 1.24 | 1.13 | **1.51 (DD −37%)** |
+| ema_trend 1h | 1.22 | 1.24 | 1.17 | 1.31 |
+| breakout_plus 1h | **1.65** | 1.60 | 1.10 | 1.07 |
+| gemini_breakout 1h | **1.17** | 1.13 | 0.87 | 0.88 |
+| buy_hold 1d | 1.04 | 1.04 | 1.25 | **1.33** |
+| peer_residual 1d | 1.01 | 0.95 | 1.04 | **1.24** |
+
+- **The lockout helps strategies that hold through dilution:** buy & hold, channel trend, and daily peer reversion. Stepping aside for about a month after an offering removes much of the post-ATM bleed.
+- **It hurts the short-hold breakout strategies.** Almost all of that cost is the December 2024 ATM: QBTS kept ripping while D-Wave sold stock, and the lockout blocked two +30% target hits. ATMs get sold into strength, so a fast breakout trade with a stop can still profit from the squeeze.
+- **So the lockout is off by default and is a per-strategy setting.** Use `exit + lock 20` for donchian / buy_hold / peer_residual, and leave breakout_plus without it. With 13 events and four settings tried, treat these numbers as a hint, not proof.
+
 ### What this means so far
 1. **No strategy has a statistically proven edge yet.** All Deflated Sharpe values are below 0.95, and most confidence intervals include zero. Buy & hold did best on raw return because of QBTS's 2024-25 rally of roughly 30x.
 2. **On 1h bars, the momentum and breakout strategies look the most promising.** `gemini_breakout` kept most of its OOS Sharpe with about half of buy & hold's drawdown. Its equity curve kept rising through 2025-26 while buy & hold fell more than 70% from its peak. It held up at 2x costs, and its grid median Sharpe (0.87) shows it isn't one lucky parameter set. **This is the top candidate for paper trading.**
@@ -118,6 +147,7 @@ This is `gemini_breakout` with three optional filters, each chosen per fold by w
 ## Paper trading
 
 - **SimBroker** (default): a local JSON account in `paper_state/`, filled at the last close plus slippage. It's for testing the plumbing.
+- **SEC filings:** EDGAR requires a contact in the User-Agent. Set `SEC_USER_AGENT="TradeQBTS you@example.com"` in `.env`. Without it, the existing `data/filings_QBTS.csv` is reused and the lockout sees no new filings. When dilution options are on, the paper runner also checks for filings accepted after the last bar, so an offering filed at 20:30 is sold at the next open.
 - **Alpaca paper** (a real simulated market, free): copy `.env.example` to `.env`, add your paper keys, then use `--broker alpaca`. The adapter refuses to use any endpoint that isn't paper. Entries are sent with a one-triggers-other (OTO) protective stop.
 - **Daily or 1h bars:** schedule `scripts\paper_daily.ps1 -Strategy gemini_breakout -Interval 1h` to run each bar, or once after 16:05 ET for 1d. For intraday loops, use `scripts\paper_intraday.ps1 -Strategy orb -Interval 5m`.
 - Every decision is logged to `paper_state/journal.csv`. Compare it with the backtest's trade list for the same dates. If live fills drift from the model, the cost assumptions are wrong.
@@ -125,6 +155,6 @@ This is `gemini_breakout` with three optional filters, each chosen per fold by w
 ## Known limitations
 - yfinance data is free and unofficial. Intraday history is short, and 1h bars start at :30.
 - The peer-residual strategy uses only IONQ and RGTI. The sympathy relationships may change.
-- There is no dilution (S-3/424B) or news feed yet. This is the largest risk the strategies don't model for a cash-burning small cap.
+- There is no news feed. SEC filings cover registered offerings only: a deal announced by press release before its 424B is filed is caught late, and private placements filed only on 8-K are missed.
 - Each walk-forward fold starts flat, and any open position is marked at the fold's end.
 - This is research software for paper trading, not financial advice.
