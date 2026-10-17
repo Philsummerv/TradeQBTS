@@ -79,6 +79,7 @@ def walk_forward(strategy: Strategy, df: pd.DataFrame, cfg: EngineConfig = Engin
     `progress(event: dict)` is called as folds complete (used by the dashboard).
     """
     emit = progress or (lambda e: None)
+    min_trades = strategy.wf.get("min_trades", min_trades)
     psets = strategy.param_sets()
     sigs = [strategy.signals(df, **p) for p in psets]
     days = _session_bounds(df.index)

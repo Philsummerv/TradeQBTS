@@ -20,7 +20,8 @@ import numpy as np
 import pandas as pd
 
 from ..config import INTRADAY, PAPER_DIR, TICKER, TZ
-from ..data import bar_times, build_dataset, dilution_times, load_filings
+from ..data import (add_dilution_columns, add_earnings_columns, bar_times, build_dataset, dilution_times,
+                    earnings_reaction_dates, load_filings)
 from ..engine import EngineConfig
 from ..features import atr
 from ..research import backtest
@@ -56,6 +57,34 @@ def unseen_dilution(df: pd.DataFrame, interval: str, now: pd.Timestamp | None = 
     return t[(t > start) & (t <= now)]
 
 
+def next_bar_start(last: pd.Timestamp, interval: str) -> pd.Timestamp:
+    if interval not in INTRADAY:
+        return last.normalize() + pd.offsets.BDay(1)
+    nxt = last + pd.Timedelta(minutes=BAR_MINUTES[interval])
+    if nxt >= last.normalize() + pd.Timedelta(hours=16):
+        nxt = (last.normalize().tz_localize(None) + pd.offsets.BDay(1) + pd.Timedelta(hours=9, minutes=30)).tz_localize(TZ)
+    return nxt
+
+
+def next_open_signal(strategy, df: pd.DataFrame, interval: str, params: dict) -> tuple[float | None, float | None]:
+    """`open_target` (and its stop) for the bar that has not opened yet.
+
+    Appends a placeholder bar with no prices: strategies may only use
+    pre-open information for `open_target`, which is exactly what exists now.
+    """
+    row = pd.DataFrame(np.nan, index=pd.DatetimeIndex([next_bar_start(df.index[-1], interval)]),
+                       columns=[c for c in df.columns if c not in ("days_since_dilution", "dilution_at_open",
+                                                                  "days_to_earnings", "days_since_earnings")])
+    ext = pd.concat([df[row.columns], row])
+    ext = add_earnings_columns(ext, earnings_reaction_dates(TICKER))
+    ext = add_dilution_columns(ext, dilution_times(load_filings(TICKER)), interval)
+    sig = strategy.signals(ext, **{**strategy.defaults, **params})
+    if "open_target" not in sig or not np.isfinite(sig["open_target"].iloc[-1]):
+        return None, None
+    stop = sig["stop"].iloc[-1] if "stop" in sig else np.nan
+    return float(sig["open_target"].iloc[-1]), (float(stop) if np.isfinite(stop) else None)
+
+
 def journal(row: dict) -> None:
     path = PAPER_DIR / "journal.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,6 +114,10 @@ def run_once(strategy_name: str, interval: str, params: dict, broker: Broker,
     cur = broker.position(TICKER)
     cur_side = int(np.sign(cur))
     dil_note = None
+    ot, ot_stop = next_open_signal(s, df, interval, params)
+    if ot is not None and (ot >= 0 or ecfg.allow_short) and int(np.sign(ot)) != model_side:
+        model_side, fresh = int(np.sign(ot)), True  # order queued for the next open
+        fs["pending_stop"] = ot_stop
     if model_side > 0 and (ecfg.dilution_exit or (fresh and ecfg.dilution_lockout_days)) and len(unseen_dilution(df, interval)):
         dil_note = "dilution_exit" if cur_side > 0 else "dilution_skip"  # filing landed after the last bar
         model_side, fresh = 0, False
@@ -138,6 +171,11 @@ def market_open(t: pd.Timestamp) -> bool:
     return t.weekday() < 5 and (9 * 60 + 30) <= t.hour * 60 + t.minute < 16 * 60
 
 
+def pre_open(t: pd.Timestamp) -> bool:
+    """09:15-09:30 ET: time to queue orders for the open (e.g. after an overnight filing)."""
+    return t.weekday() < 5 and (9 * 60 + 15) <= t.hour * 60 + t.minute < 9 * 60 + 30
+
+
 def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: EngineConfig = EngineConfig(),
          join_existing: bool = False) -> None:
     """Intraday: wake ~30s after each bar closes during market hours."""
@@ -146,7 +184,7 @@ def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: E
     step = BAR_MINUTES[interval]
     while True:
         t = now_et()
-        if market_open(t - pd.Timedelta(minutes=1)):
+        if market_open(t - pd.Timedelta(minutes=1)) or pre_open(t):
             try:
                 run_once(strategy_name, interval, params, broker, cfg, join_existing)
             except Exception:
@@ -155,4 +193,7 @@ def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: E
         mins = t.hour * 60 + t.minute - 570  # bars are aligned to the 09:30 open
         nxt = (mins // step + 1) * step + 570
         wake = t.normalize() + pd.Timedelta(minutes=nxt, seconds=30)
+        pre = t.normalize() + pd.Timedelta(hours=9, minutes=20)
+        if t < pre:
+            wake = pre
         time.sleep(max(5.0, (wake - now_et()).total_seconds()))

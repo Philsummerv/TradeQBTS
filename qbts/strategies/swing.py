@@ -177,3 +177,50 @@ register(Strategy(
          regime=["none", "self", "peers", "qqq"], peer_confirm=[False, True], vol_target=[None, 0.8]),
     "swing", "gemini_breakout + regime filter, peer confirmation and vol-target sizing.",
 ))
+
+
+
+def _prior_session(df, daily: pd.Series) -> np.ndarray:
+    """Map a per-session series onto bars using the PREVIOUS session's value."""
+    day = (df.index.tz_localize(None) if df.index.tz is not None else df.index).normalize()
+    return daily.shift(1).reindex(day).to_numpy()
+
+
+def _short_offering(df, hold_days=10, regime="none", regime_len=50, max_run=0.20, stop_pct=0.25, size=0.5, **_):
+    """Short QBTS at the first open after an SEC offering/shelf filing becomes
+    public; cover after `hold_days` sessions, or at the stop.
+
+    The entry is decided before that open, so it only uses `dilution_at_open`
+    and previous-session closes. All lookbacks are in sessions and the stop is
+    a percentage, so 1d and 1h behave alike:
+      regime 'none'       every filing
+             'below_sma'  previous close below its regime_len-session SMA
+             'no_run'     previous 5-session return below max_run (skip squeeze setups)
+      stop_pct            buy-stop this far above the previous session close
+      size                fraction of equity shorted (squeezes are violent)
+    """
+    n = len(df)
+    if "dilution_at_open" not in df:
+        return frame(df.index, np.full(n, np.nan))
+    day = (df.index.tz_localize(None) if df.index.tz is not None else df.index).normalize()
+    dc = df["close"].groupby(day).last()
+    c1 = _prior_session(df, dc)
+    ok = df["dilution_at_open"].fillna(False).to_numpy(bool, copy=True)
+    if regime == "below_sma":
+        ok &= c1 < _prior_session(df, dc.rolling(regime_len).mean())
+    elif regime == "no_run":
+        ok &= _prior_session(df, dc / dc.shift(5) - 1) < max_run
+    stop = c1 * (1 + stop_pct) if stop_pct else None
+    out = frame(df.index, np.where(df["days_since_dilution"] >= hold_days, 0.0, np.nan), stop=stop,
+                size=np.full(n, size))
+    out["open_target"] = np.where(ok, -1.0, np.nan)
+    return out
+
+
+register(Strategy(
+    "short_offering", _short_offering,
+    dict(hold_days=10, regime="none", regime_len=50, max_run=0.20, stop_pct=0.25, size=0.5, allow_short=True),
+    dict(hold_days=[3, 10, 20], regime=["none", "below_sma", "no_run"], stop_pct=[0.15, 0.25]),
+    "swing", "Short the open after an SEC offering/shelf filing; cover after N sessions.",
+    wf=dict(min_trades=2),
+))

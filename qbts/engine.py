@@ -19,6 +19,9 @@ Strategy output (DataFrame aligned to the data index):
   stop   : optional absolute stop price for a NEW entry
   tp     : optional absolute take-profit price for a NEW entry
   size   : optional 0..1 multiplier on the allocation
+  open_target : optional target executed at THIS bar's open (before `target`
+           from the prior close is overridden). It may only use information
+           public before the open: prior closes and `dilution_at_open`.
 """
 from __future__ import annotations
 
@@ -91,6 +94,7 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, cfg: EngineConfig = EngineConfig())
     s_stop = sig["stop"].to_numpy(float) if "stop" in sig else np.full(n, np.nan)
     s_tp = sig["tp"].to_numpy(float) if "tp" in sig else np.full(n, np.nan)
     s_size = sig["size"].to_numpy(float) if "size" in sig else np.ones(n)
+    s_open = sig["open_target"].to_numpy(float) if "open_target" in sig else np.full(n, np.nan)
     dte = df["days_to_earnings"].to_numpy(float) if "days_to_earnings" in df else np.full(n, np.nan)
     dsd = df["days_since_dilution"].to_numpy(float) if "days_since_dilution" in df else np.full(n, np.nan)
     dil_open = df["dilution_at_open"].to_numpy(bool) if "dilution_at_open" in df else np.zeros(n, dtype=bool)
@@ -170,6 +174,18 @@ def run(df: pd.DataFrame, sig: pd.DataFrame, cfg: EngineConfig = EngineConfig())
                     open_pos(i, int(p_t), o[i], p_stop, p_tp, p_size)
         if cfg.dilution_exit and dil_open[i] and shares > 0:
             close_pos(i, o[i], "dilution")
+        ot = s_open[i]
+        if np.isfinite(ot):
+            ot = float(np.sign(ot))
+            if ot < 0 and not cfg.allow_short:
+                ot = 0.0
+            pre_earn = cfg.earnings_flat_days is not None and np.isfinite(dte[i]) and 1 <= dte[i] <= cfg.earnings_flat_days
+            cur = np.sign(shares)
+            if ot != cur and not (ot != 0 and (pre_earn or last_bar[i])):
+                if cur != 0:
+                    close_pos(i, o[i], "signal")
+                if ot != 0:
+                    open_pos(i, int(ot), o[i], s_stop[i], s_tp[i], s_size[i])
 
         # 2) intrabar stop / take-profit
         if shares > 0:

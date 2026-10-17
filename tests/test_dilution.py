@@ -127,3 +127,72 @@ def test_runner_exits_on_filing_after_last_bar(tmp_path, monkeypatch):
         assert row["action"] == "dilution_exit" and br.position("QBTS") == 0
     finally:
         REGISTRY.pop("_dil")
+
+
+def test_open_target_fills_at_that_bars_open():
+    df = daily()
+    sig = pd.DataFrame({"target": np.nan, "open_target": np.nan}, index=df.index)
+    sig.loc["2025-06-11", "open_target"] = -1
+    sig.loc["2025-06-13", "target"] = 0
+    res = run(df, sig, EngineConfig(earnings_flat_days=None, slippage_bps=0, allow_short=True))
+    t = res.trades.iloc[0]
+    assert t.side == -1 and t.entry_time == pd.Timestamp("2025-06-11") and np.isclose(t.entry_px, df.open.loc["2025-06-11"])
+    assert t.exit_time == pd.Timestamp("2025-06-16")
+    assert run(df, sig, EngineConfig(earnings_flat_days=None)).trades.empty  # shorts not allowed
+
+
+def _offering_df(interval="1d"):
+    if interval == "1d":
+        df = synth(120)
+        df.index = pd.bdate_range("2025-03-03", periods=120)
+    else:
+        sessions = pd.bdate_range("2025-05-01", periods=60)
+        idx = pd.DatetimeIndex([d + pd.Timedelta(hours=9, minutes=30) + pd.Timedelta(hours=h) for d in sessions for h in range(7)]).tz_localize(TZ)
+        df = synth(len(idx), seed=4)
+        df.index = idx
+    t = data.dilution_times(filings("2025-06-10 20:39:00", "2025-07-08 12:10:00"))
+    return data.add_dilution_columns(df, t, interval)
+
+
+def test_short_offering_open_target_ignores_the_bar_it_trades():
+    from qbts.strategies import get
+
+    st = get("short_offering")
+    for interval in ("1d", "1h"):
+        df = _offering_df(interval)
+        for regime in ("none", "below_sma", "no_run"):
+            base = st.signals(df, regime=regime)
+            for i in np.flatnonzero(df["dilution_at_open"].to_numpy()):
+                bumped = df.copy()
+                for col in ("close", "high", "low"):
+                    bumped.iloc[i, bumped.columns.get_loc(col)] *= 3
+                s2 = st.signals(bumped, regime=regime)
+                assert np.array_equal(base["open_target"].iloc[: i + 1], s2["open_target"].iloc[: i + 1], equal_nan=True)
+                assert np.allclose(base["stop"].iloc[: i + 1], s2["stop"].iloc[: i + 1], equal_nan=True)
+
+
+def test_short_offering_trades_each_filing_and_covers():
+    from qbts.research import backtest
+    from qbts.strategies import get
+
+    df = _offering_df("1d")
+    tr = backtest(get("short_offering"), df, dict(hold_days=5, stop_pct=None), EngineConfig(earnings_flat_days=None)).trades
+    assert list(tr.side) == [-1, -1]
+    assert list(tr.entry_time) == [pd.Timestamp("2025-06-11"), pd.Timestamp("2025-07-09")]
+    assert list(tr.bars) == [6, 5]  # hold counts from the reaction day; the 2nd filing reacted the day before entry
+
+
+def test_runner_queues_short_for_next_open(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "PAPER_DIR", tmp_path)
+    monkeypatch.setattr(R, "PAPER_DIR", tmp_path)
+    df = daily(40)
+    df = data.add_dilution_columns(df, data.dilution_times(filings("2024-01-01 12:00:00")), "1d")
+    last = df.index[-1]
+    monkeypatch.setattr(R, "build_dataset", lambda interval, refresh=True: df)
+    monkeypatch.setattr(R, "load_filings", lambda sym: filings(f"{last.date()} 20:39:00"))
+    monkeypatch.setattr(R, "earnings_reaction_dates", lambda sym: pd.DatetimeIndex([]))
+    monkeypatch.setattr(R, "now_et", lambda: pd.Timestamp(f"{last.date()} 21:00", tz=TZ))
+    br = B.SimBroker("t", 10_000, 0)
+    row = R.run_once("short_offering", "1d", {}, br, EngineConfig(allow_short=True))
+    assert row["action"] == "enter_short" and br.position("QBTS") < 0
+    assert np.isclose(br.state["stops"]["QBTS"]["stop"], df.close.iloc[-1] * 1.25)

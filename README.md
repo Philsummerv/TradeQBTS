@@ -43,7 +43,7 @@ qbts/
   features.py    causal indicators: RSI, ATR, Bollinger z/%B, RVOL (incl. time-of-day), OBV slope,
                  52w-low anchored VWAP, session VWAP, peer-basket residual
   strategies/    swing.py (1d/1h): buy_hold, gemini_mr, gemini_breakout, breakout_plus, rsi2,
-                   bb_revert, donchian, ema_trend, peer_residual
+                   bb_revert, donchian, ema_trend, peer_residual, short_offering
                  intraday.py (5m/15m/1h, flat every close): orb, vwap_revert, intraday_momentum
   engine.py      bar-by-bar single-asset engine (timing rules below)
   metrics.py     Sharpe/Sortino/DD/etc on daily returns, Deflated Sharpe, block-bootstrap CI
@@ -136,6 +136,19 @@ Two engine options act on this. `--dilution-exit` sells longs at the first open 
 - **The lockout helps strategies that hold through dilution:** buy & hold, channel trend, and daily peer reversion. Stepping aside for about a month after an offering removes much of the post-ATM bleed.
 - **It hurts the short-hold breakout strategies.** Almost all of that cost is the December 2024 ATM: QBTS kept ripping while D-Wave sold stock, and the lockout blocked two +30% target hits. ATMs get sold into strength, so a fast breakout trade with a stop can still profit from the squeeze.
 - **So the lockout is off by default and is a per-strategy setting.** Use `exit + lock 20` for donchian / buy_hold / peer_residual, and leave breakout_plus without it. With 13 events and four settings tried, treat these numbers as a hint, not proof.
+
+### Round 4: `short_offering` (2026-10-17)
+This strategy shorts QBTS at the first open after an offering or shelf filing becomes public, then covers after `hold_days` sessions or at a buy-stop `stop_pct` above the previous close. It shorts 50% of equity. It is the first strategy to use the engine's `open_target` column, an order executed at a bar's open that may only use information public before that open. A test enforces this by changing the traded bar's prices and checking that the decision doesn't change. The paper runner queues the order for the next open: run it pre-market, at 09:20 ET.
+
+| | trades | Sharpe | max DD |
+|---|---|---|---|
+| fixed defaults (hold 10, stop 25%), full history, 1d (in-sample) | 12 | 0.60 | −38% |
+| walk-forward OOS, 1d (2023-08 →) | 6 | 0.26 (CI −0.69 – 0.92) | −25% |
+| walk-forward OOS, 1h (2024-08 →) | 6 | −0.68 (CI −1.45 – 0.57) | −45% |
+
+- **It does not pass walk-forward.** The training windows keep choosing the tight 15% stop. Then the December 2024–January 2025 quantum mania arrives, with offerings filed into a vertical rally, and three shorts in a row get stopped out or gapped through. One of them lost 50% on a gap up.
+- 8 of the 12 full-history trades are winners, but there are only around 6 OOS events. That isn't enough to separate an edge from luck either way. The 2× cost and 50% borrow stress tests change little; the risk is the squeezes, not the costs.
+- **Status:** not on the shortlist. It can be paper traded as a small sleeve with the fixed defaults to collect forward events, without trusting the backtest. The `below_sma` regime would have skipped the mania shorts, but it leaves only 4 trades in 4 years, and choosing it now would be fitting to that one episode.
 
 ### What this means so far
 1. **No strategy has a statistically proven edge yet.** All Deflated Sharpe values are below 0.95, and most confidence intervals include zero. Buy & hold did best on raw return because of QBTS's 2024-25 rally of roughly 30x.

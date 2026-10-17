@@ -24,6 +24,7 @@ class Strategy:
     description: str = ""
     intervals: tuple = ("1d", "1h")
     engine: dict = field(default_factory=dict)  # fixed engine overrides
+    wf: dict = field(default_factory=dict)  # walk-forward overrides, e.g. min_trades for rare-event strategies
 
     def signals(self, df: pd.DataFrame, **params) -> pd.DataFrame:
         p = {**self.defaults, **params}

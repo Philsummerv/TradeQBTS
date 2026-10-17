@@ -1,4 +1,5 @@
 # Run once per trading day after the close (e.g. Task Scheduler at 16:10 ET).
+# Strategies that trade at the open (short_offering) also need a pre-market run at 09:20 ET.
 # Usage: powershell -File scripts\paper_daily.ps1 -Strategy peer_residual -Broker sim
 param(
     [string]$Strategy = "peer_residual",
