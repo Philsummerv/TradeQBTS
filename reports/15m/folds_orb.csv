@@ -1,0 +1,4 @@
+train_start,test_start,train_score,params,test_return,test_sharpe,test_trades
+2026-07-24,2026-09-04,-1.0961436602172898,"{""or_minutes"": 60, ""stop_mode"": ""low"", ""tp_r"": 1.0, ""allow_short"": false}",-0.016281316909045995,-2.921651244113717,2
+2026-08-07,2026-09-21,-2.5722483273124834,"{""or_minutes"": 60, ""stop_mode"": ""low"", ""tp_r"": 1.0, ""allow_short"": false}",-0.01351063268218966,-3.2371871136116286,2
+2026-08-21,2026-10-05,-1.5069965541577222,"{""or_minutes"": 15, ""stop_mode"": ""mid"", ""tp_r"": 2.0, ""allow_short"": true}",0.05526705999785242,4.963082988934085,6

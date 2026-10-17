@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QBTS Lab</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root {
+  --bg: #fcfcfb; --panel: #ffffff; --panel-2: #f4f3f0; --border: #e3e1db;
+  --text: #0b0b0b; --text-2: #52514e; --muted: #8a8984;
+  --accent: #2a78d6; --good: #0ca30c; --bad: #d03b3b; --warn: #c98500;
+  --up: #1baf7a; --down: #e34948; --grid: #efeee9; --bh: #8a8984;
+  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#6250d6; --s8:#e34948;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121211; --panel: #1a1a19; --panel-2: #22221f; --border: #2f2f2b;
+    --text: #f0efec; --text-2: #c3c2b7; --muted: #8b8a82;
+    --accent: #3987e5; --good: #2fbf2f; --bad: #e66767; --warn: #eda100;
+    --up: #199e70; --down: #e66767; --grid: #242421; --bh: #8b8a82;
+    --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9085e9; --s8:#e66767;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121211; --panel: #1a1a19; --panel-2: #22221f; --border: #2f2f2b;
+  --text: #f0efec; --text-2: #c3c2b7; --muted: #8b8a82;
+  --accent: #3987e5; --good: #2fbf2f; --bad: #e66767; --warn: #eda100;
+  --up: #199e70; --down: #e66767; --grid: #242421; --bh: #8b8a82;
+  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9085e9; --s8:#e66767;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+header h1 span { color: var(--muted); font-weight: 500; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; }
+nav button { background: none; border: 1px solid transparent; color: var(--text-2); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+nav button.active { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+.spacer { flex: 1; }
+.layout { display: grid; grid-template-columns: 300px 1fr; min-height: calc(100vh - 53px); }
+aside { border-right: 1px solid var(--border); padding: 16px; background: var(--panel); display: flex; flex-direction: column; gap: 12px; }
+main { padding: 16px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
+select, input[type=number], textarea { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font: inherit; }
+textarea { font: 12px/1.4 ui-monospace, Consolas, monospace; min-height: 170px; resize: vertical; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row > * { flex: 1; }
+.btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; cursor: pointer; font: inherit; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.small { padding: 4px 8px; font-size: 12px; }
+.desc { font-size: 12px; color: var(--text-2); }
+.hint { font-size: 11px; color: var(--muted); }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.card h3 { margin: 0 0 8px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.chart { width: 100%; }
+#priceChart { height: 380px; } #equityChart { height: 220px; } #wfChart, #lbChart { height: 380px; }
+.player { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.player input[type=range] { flex: 1; min-width: 160px; accent-color: var(--accent); }
+.player .clock { font: 12px ui-monospace, Consolas, monospace; color: var(--text-2); min-width: 150px; text-align: right; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.kpi .k { font-size: 11px; color: var(--text-2); }
+.kpi .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pos { color: var(--good); } .neg { color: var(--bad); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-2); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+.tablewrap { max-height: 320px; overflow: auto; }
+td.params { text-align: left; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-2); white-space: normal; max-width: 420px; }
+.progress { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
+.progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.status { font-size: 12px; color: var(--text-2); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); }
+.view { display: none; flex-direction: column; gap: 12px; }
+.view.active { display: flex; }
+.err { color: var(--bad); font-size: 12px; white-space: pre-wrap; }
+.tooltip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; z-index: 3; display: none; color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.chartbox { position: relative; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  aside { border-right: none; border-bottom: 1px solid var(--border); }
+  #priceChart { height: 300px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>QBTS Lab <span>· strategy research</span></h1>
+  <nav id="tabs">
+    <button data-view="replay" class="active">Backtest replay</button>
+    <button data-view="wf">Walk-forward</button>
+    <button data-view="lb">Leaderboard</button>
+    <button data-view="journal">Paper journal</button>
+  </nav>
+  <div class="spacer"></div>
+  <button class="btn small" id="themeBtn" title="Toggle theme">◐ Theme</button>
+</header>
+<div class="layout">
+<aside>
+  <div>
+    <label for="strategy">Strategy</label>
+    <select id="strategy"></select>
+    <div class="desc" id="stratDesc"></div>
+  </div>
+  <div class="row">
+    <div><label for="interval">Bars</label><select id="interval"></select></div>
+    <div><label for="slip">Slippage bps/side</label><input type="number" id="slip" value="10" min="0" step="1"></div>
+  </div>
+  <div class="row" style="flex:0">
+    <label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--text)"><input type="checkbox" id="holdEarn"> Hold through earnings</label>
+  </div>
+  <div>
+    <div class="row" style="justify-content:space-between"><label for="params" style="margin:0">Parameters (JSON)</label>
+      <span style="flex:0;display:flex;gap:4px"><button class="btn small" id="useBest">Best</button><button class="btn small" id="useDefault">Defaults</button></span></div>
+    <textarea id="params" spellcheck="false" style="margin-top:4px"></textarea>
+    <div class="hint" id="paramSrc"></div>
+  </div>
+  <button class="btn primary" id="runReplay">▶ Run &amp; replay backtest</button>
+  <button class="btn" id="runWF">Walk-forward this strategy</button>
+  <button class="btn" id="runLB">Leaderboard: all strategies</button>
+  <div class="err" id="err"></div>
+  <div class="hint">Replay: the full backtest is computed on the server, then animated bar by bar here. Walk-forward and leaderboard runs stream real progress, one event per finished fold.</div>
+</aside>
+<main>
+  <!-- REPLAY -->
+  <section class="view active" id="view-replay">
+    <div class="card player">
+      <button class="btn small" id="playBtn" disabled>▶ Play</button>
+      <button class="btn small" id="restartBtn" disabled>⟲ Restart</button>
+      <button class="btn small" id="endBtn" disabled>⇥ End</button>
+      <select id="speed" style="width:auto">
+        <option value="5">5 bars/s</option><option value="20">20 bars/s</option><option value="60" selected>60 bars/s</option>
+        <option value="200">200 bars/s</option><option value="1000">1000 bars/s</option>
+      </select>
+      <input type="range" id="scrub" min="0" max="0" value="0" disabled aria-label="Replay position">
+      <span class="clock" id="clock">–</span>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="card">
+      <div class="legend"><span><i style="background:var(--up)"></i>QBTS candles</span><span>▲ entry ● exit (label = trade return)</span><span><i style="background:var(--warn)"></i>working stop</span><span>E = earnings day</span></div>
+      <div class="chartbox"><div id="priceChart" class="chart"></div><div class="tooltip" id="priceTip"></div></div>
+    </div>
+    <div class="card">
+      <div class="legend"><span><i style="background:var(--s1)"></i>Strategy equity</span><span><i style="background:var(--bh)"></i>Buy &amp; hold</span><span class="hint">growth of $1, log scale</span></div>
+      <div class="chartbox"><div id="equityChart" class="chart"></div><div class="tooltip" id="eqTip"></div></div>
+    </div>
+    <div class="card"><h3>Trades (revealed as the replay reaches them)</h3>
+      <div class="tablewrap"><table id="tradeTable"><thead><tr><th>Entry</th><th>Exit</th><th>Side</th><th>Entry px</th><th>Exit px</th><th>Return</th><th>Bars</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- WALK-FORWARD -->
+  <section class="view" id="view-wf">
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h3 id="wfTitle" style="margin:0">Walk-forward</h3><span class="status" id="wfStatus">Pick a strategy and press “Walk-forward this strategy”.</span></div>
+      <div class="progress" style="margin-top:8px"><div id="wfBar"></div></div>
+    </div>
+    <div class="kpis" id="wfKpis"></div>
+    <div class="card">
+      <div class="legend"><span><i style="background:var(--s1)"></i>Out-of-sample equity (folds chained)</span><span class="hint">each fold's params were chosen on the preceding window only</span></div>
+      <div class="chartbox"><div id="wfChart" class="chart"></div></div>
+    </div>
+    <div class="card"><h3>Folds</h3>
+      <div class="tablewrap"><table id="foldTable"><thead><tr><th>#</th><th>Train from</th><th>Test from</th><th>Train score</th><th>Test return</th><th>Test Sharpe</th><th>Trades</th><th>Chosen params</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- LEADERBOARD -->
+  <section class="view" id="view-lb">
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h3 id="lbTitle" style="margin:0">Leaderboard</h3><span class="status" id="lbStatus"></span></div>
+      <div class="progress" style="margin-top:8px"><div id="lbBar"></div></div>
+    </div>
+    <div class="card">
+      <div class="legend" id="lbLegend"></div>
+      <div class="chartbox"><div id="lbChart" class="chart"></div></div>
+    </div>
+    <div class="card"><h3>Out-of-sample results <span class="hint">(sorted by OOS Sharpe; DSR ≥ 0.95 is the significance bar)</span></h3>
+      <div class="tablewrap" style="max-height:none"><table id="lbTable"><thead><tr><th>Strategy</th><th>OOS Sharpe</th><th>90% CI</th><th>DSR</th><th>CAGR</th><th>Max DD</th><th>Trades</th><th>Win</th><th>PF</th><th>Sharpe @2x cost</th><th>Grid median</th><th>Stability</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- JOURNAL -->
+  <section class="view" id="view-journal">
+    <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Paper-trading journal <span class="hint">paper_state/journal.csv, newest first</span></h3><button class="btn small" id="reloadJournal" style="flex:0">Reload</button></div>
+      <div class="tablewrap" style="max-height:70vh;margin-top:8px"><table id="journalTable"><thead></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const pct = (v, d = 1) => v == null || !isFinite(v) ? "–" : (v * 100).toFixed(d) + "%";
+const num = (v, d = 2) => v == null || !isFinite(v) ? "–" : Number(v).toFixed(d);
+const cls = v => v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "";
+const fmtT = t => { const d = new Date(t * 1000); const s = d.toISOString(); return s.slice(11, 16) === "00:00" ? s.slice(0, 10) : s.slice(0, 10) + " " + s.slice(11, 16); };
+let META = null, REPLAY = null, charts = {};
+
+// ---------------------------------------------------------------- theme
+try { const t = localStorage.getItem("qbts-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+$("#themeBtn").onclick = () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const cur = document.documentElement.dataset.theme || (dark ? "dark" : "light");
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("qbts-theme", next); } catch (e) {}
+  restyleCharts();
+};
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showView(b.dataset.view));
+function showView(v) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === v));
+  document.querySelectorAll(".view").forEach(s => s.classList.toggle("active", s.id === "view-" + v));
+  Object.values(charts).forEach(c => c && c.chart && c.chart.resize(c.el.clientWidth, c.el.clientHeight));
+  if (v === "journal") loadJournal();
+  if (v === "lb" && !lbRunning) loadSavedLeaderboard();
+}
+
+// ---------------------------------------------------------------- charts
+function chartOpts(log) {
+  return {
+    layout: { background: { type: "solid", color: css("--panel") }, textColor: css("--text-2"), fontSize: 11 },
+    grid: { vertLines: { color: css("--grid") }, horzLines: { color: css("--grid") } },
+    rightPriceScale: { borderColor: css("--border"), mode: log ? 1 : 0 },
+    timeScale: { borderColor: css("--border"), timeVisible: true, secondsVisible: false },
+    crosshair: { mode: 0 }, autoSize: true,
+  };
+}
+function makeChart(id, log) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  const chart = LightweightCharts.createChart(el, chartOpts(log));
+  charts[id] = { chart, el, log };
+  return chart;
+}
+function restyleCharts() {
+  Object.values(charts).forEach(c => c.chart.applyOptions(chartOpts(c.log)));
+  if (REPLAY) { applySeriesColors(); }
+}
+const SLOTS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
+
+// ---------------------------------------------------------------- form
+async function init() {
+  META = await (await fetch("/api/meta")).json();
+  const sel = $("#strategy");
+  sel.innerHTML = META.strategies.map(s => `<option value="${s.name}">${s.name} · ${s.horizon}</option>`).join("");
+  sel.value = META.strategies.find(s => s.name === "gemini_breakout") ? "gemini_breakout" : META.strategies[0].name;
+  sel.onchange = onStrategy;
+  $("#interval").onchange = () => setParams("best");
+  $("#useBest").onclick = () => setParams("best");
+  $("#useDefault").onclick = () => setParams("default");
+  onStrategy();
+}
+function strat() { return META.strategies.find(s => s.name === $("#strategy").value); }
+function onStrategy() {
+  const s = strat();
+  $("#stratDesc").textContent = `${s.description} Grid: ${s.n_params} param sets.`;
+  const ivs = s.intervals.filter(i => META.intervals.includes(i));
+  const prev = $("#interval").value;
+  $("#interval").innerHTML = ivs.map(i => `<option>${i}</option>`).join("");
+  $("#interval").value = ivs.includes(prev) ? prev : (s.horizon === "intraday" ? (ivs.includes("5m") ? "5m" : ivs[0]) : (ivs.includes("1h") ? "1h" : ivs[0]));
+  setParams("best");
+}
+function setParams(src) {
+  const s = strat(), iv = $("#interval").value;
+  const best = META.best?.[iv]?.[s.name];
+  const p = src === "best" && best ? best : s.defaults;
+  $("#params").value = JSON.stringify(p, null, 2);
+  $("#paramSrc").textContent = src === "best" && best ? `Latest walk-forward pick for ${iv} (reports/${iv}/best_params.json).` : "Strategy defaults.";
+}
+function spec(extra = {}) {
+  let params;
+  try { params = JSON.parse($("#params").value || "{}"); } catch (e) { throw new Error("Parameters are not valid JSON: " + e.message); }
+  return { strategy: $("#strategy").value, interval: $("#interval").value, params, slippage_bps: +$("#slip").value, hold_earnings: $("#holdEarn").checked, ...extra };
+}
+function err(m) { $("#err").textContent = m || ""; }
+
+// ---------------------------------------------------------------- replay
+let price, candles, stopS, eqChart, eqS, bhS, player = { i: 0, playing: false, acc: 0, last: 0 }, markersAll = [];
+
+$("#runReplay").onclick = async () => {
+  err(""); showView("replay");
+  let body; try { body = spec(); } catch (e) { return err(e.message); }
+  $("#runReplay").disabled = true; $("#runReplay").textContent = "Computing…";
+  try {
+    const r = await fetch("/api/backtest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(await r.text());
+    REPLAY = await r.json();
+    setupReplay();
+    play(true);
+  } catch (e) { err(String(e.message || e)); }
+  finally { $("#runReplay").disabled = false; $("#runReplay").textContent = "▶ Run & replay backtest"; }
+};
+
+function applySeriesColors() {
+  candles.applyOptions({ upColor: css("--up"), downColor: css("--down"), wickUpColor: css("--up"), wickDownColor: css("--down"), borderVisible: false });
+  stopS.applyOptions({ color: css("--warn") });
+  if (player.i) stopS.setData([...Array(player.i).keys()].map(stopPt));
+  eqS.applyOptions({ color: css("--s1") });
+  bhS.applyOptions({ color: css("--bh") });
+  renderMarkers();
+}
+
+function setupReplay() {
+  price = makeChart("priceChart", false);
+  candles = price.addCandlestickSeries({ priceLineVisible: false });
+  stopS = price.addLineSeries({ lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  eqChart = makeChart("equityChart", true);
+  bhS = eqChart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: "B&H" });
+  eqS = eqChart.addLineSeries({ lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: REPLAY.strategy });
+  applySeriesColors();
+  // keep both panes on the same bars
+  let syncing = false;
+  const sync = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange(r => { if (syncing || !r) return; syncing = true; b.timeScale().setVisibleLogicalRange(r); syncing = false; });
+  sync(price, eqChart); sync(eqChart, price);
+  hoverTip(price, "#priceTip", p => {
+    const i = REPLAY.time.indexOf(p.time); if (i < 0 || i >= player.i) return null;
+    const [o, h, l, c] = REPLAY.ohlc[i];
+    return `<b>${fmtT(p.time)}</b><br>O ${num(o)} H ${num(h)} L ${num(l)} C ${num(c)}<br>Position: ${["short", "flat", "long"][REPLAY.position[i] + 1]}${REPLAY.stop[i] != null ? `<br>Stop ${num(REPLAY.stop[i])}` : ""}`;
+  });
+  hoverTip(eqChart, "#eqTip", p => {
+    const i = REPLAY.time.indexOf(p.time); if (i < 0 || i >= player.i) return null;
+    return `<b>${fmtT(p.time)}</b><br>Strategy ${num(REPLAY.equity[i], 3)}×<br>Buy & hold ${num(REPLAY.bh[i], 3)}×`;
+  });
+  // markers
+  const earnSet = new Set(REPLAY.earnings);
+  markersAll = [];
+  REPLAY.trades.forEach(t => {
+    markersAll.push({ time: t.entry_t, kind: "entry", t });
+    markersAll.push({ time: t.exit_t, kind: "exit", t });
+  });
+  REPLAY.earnings.forEach(e => markersAll.push({ time: e, kind: "earn" }));
+  markersAll.sort((a, b) => a.time - b.time);
+  const n = REPLAY.time.length;
+  $("#scrub").max = n; $("#scrub").disabled = false;
+  ["#playBtn", "#restartBtn", "#endBtn"].forEach(s => $(s).disabled = false);
+  seek(Math.min(60, n));
+}
+
+function bar(i) { const [o, h, l, c] = REPLAY.ohlc[i]; return { time: REPLAY.time[i], open: o, high: h, low: l, close: c }; }
+function pt(i, arr) { return arr[i] == null ? { time: REPLAY.time[i] } : { time: REPLAY.time[i], value: arr[i] }; }
+// stop line: hide segments while flat (lightweight-charts joins across whitespace)
+function stopPt(i) {
+  const v = REPLAY.stop[i], t = REPLAY.time[i];
+  if (v == null) return { time: t, value: REPLAY.ohlc[i][3], color: "rgba(0,0,0,0)" };
+  const prevFlat = i > 0 && REPLAY.stop[i - 1] == null;
+  return { time: t, value: v, color: prevFlat ? "rgba(0,0,0,0)" : css("--warn") };
+}
+
+function seek(i) {
+  const n = REPLAY.time.length; i = Math.max(1, Math.min(n, i));
+  const idx = [...Array(i).keys()];
+  candles.setData(idx.map(bar));
+  stopS.setData(idx.map(stopPt));
+  eqS.setData(idx.map(k => pt(k, REPLAY.equity)));
+  bhS.setData(idx.map(k => pt(k, REPLAY.bh)));
+  player.i = i;
+  afterAdvance();
+}
+function advance(k) {
+  const n = REPLAY.time.length;
+  const end = Math.min(n, player.i + k);
+  for (let i = player.i; i < end; i++) {
+    candles.update(bar(i)); stopS.update(stopPt(i)); eqS.update(pt(i, REPLAY.equity)); bhS.update(pt(i, REPLAY.bh));
+  }
+  player.i = end;
+  afterAdvance();
+  if (end >= n) play(false);
+}
+function renderMarkers() {
+  if (!REPLAY || !candles) return;
+  const now = REPLAY.time[player.i - 1] ?? 0;
+  const m = [];
+  for (const x of markersAll) {
+    if (x.time > now) break;
+    if (x.kind === "earn") m.push({ time: x.time, position: "aboveBar", color: css("--muted"), shape: "square", text: "E" });
+    else if (x.kind === "entry") m.push({ time: x.time, position: x.t.side > 0 ? "belowBar" : "aboveBar", color: css("--s1"), shape: x.t.side > 0 ? "arrowUp" : "arrowDown", text: x.t.side > 0 ? "L" : "S" });
+    else if (x.t.reason !== "open") m.push({ time: x.time, position: x.t.side > 0 ? "aboveBar" : "belowBar", color: x.t.pnl > 0 ? css("--good") : css("--bad"), shape: "circle", text: (x.t.ret > 0 ? "+" : "") + (x.t.ret * 100).toFixed(1) + "%" });
+  }
+  candles.setMarkers(m);
+}
+function afterAdvance() {
+  const i = player.i - 1;
+  $("#scrub").value = player.i;
+  $("#clock").textContent = `${fmtT(REPLAY.time[i])} · bar ${player.i}/${REPLAY.time.length}`;
+  renderMarkers();
+  // stats up to bar i
+  let peak = 0, mdd = 0;
+  for (let k = 0; k <= i; k++) { const e = REPLAY.equity[k]; if (e > peak) peak = e; mdd = Math.min(mdd, e / peak - 1); }
+  let bpeak = 0, bmdd = 0;
+  for (let k = 0; k <= i; k++) { const e = REPLAY.bh[k]; if (e > bpeak) bpeak = e; bmdd = Math.min(bmdd, e / bpeak - 1); }
+  const now = REPLAY.time[i];
+  const closed = REPLAY.trades.filter(t => t.exit_t <= now && t.reason !== "open");
+  const wins = closed.filter(t => t.pnl > 0).length;
+  const pos = REPLAY.position[i];
+  const ret = REPLAY.equity[i] - 1, bret = REPLAY.bh[i] - 1;
+  const tiles = [
+    ["Strategy return", pct(ret), cls(ret)], ["Buy & hold", pct(bret), cls(bret)],
+    ["Max drawdown", pct(mdd), "neg"], ["B&H max DD", pct(bmdd), "neg"],
+    ["Closed trades", closed.length, ""], ["Win rate", closed.length ? pct(wins / closed.length, 0) : "–", ""],
+    ["Position", `<span class="badge" style="color:${pos > 0 ? css("--good") : pos < 0 ? css("--bad") : css("--text-2")}">${pos > 0 ? "LONG" : pos < 0 ? "SHORT" : "FLAT"}</span>`, ""],
+    ["Close", num(REPLAY.ohlc[i][3]), ""],
+  ];
+  if (player.i >= REPLAY.time.length) {
+    const m = REPLAY.metrics;
+    tiles.push(["Sharpe (full)", num(m.sharpe), cls(m.sharpe)], ["B&H Sharpe", num(REPLAY.bh_metrics.sharpe), cls(REPLAY.bh_metrics.sharpe)], ["Profit factor", num(m.profit_factor), ""], ["Exposure", pct(m.exposure, 0), ""]);
+  }
+  $("#kpis").innerHTML = tiles.map(([k, v, c]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join("");
+  const body = $("#tradeTable tbody");
+  if (body.childElementCount !== closed.length) {
+    body.innerHTML = closed.slice().reverse().map(t => `<tr><td>${t.entry_time.slice(0, 16)}</td><td>${t.exit_time.slice(0, 16)}</td><td>${t.side > 0 ? "long" : "short"}</td><td>${num(t.entry_px)}</td><td>${num(t.exit_px)}</td><td class="${cls(t.ret)}">${pct(t.ret)}</td><td>${t.bars}</td><td>${t.reason}</td></tr>`).join("");
+  }
+}
+function play(on) {
+  player.playing = on && REPLAY && player.i < REPLAY.time.length;
+  $("#playBtn").textContent = player.playing ? "❚❚ Pause" : "▶ Play";
+  player.last = performance.now(); player.acc = 0;
+  if (player.playing) requestAnimationFrame(tick);
+}
+function tick(ts) {
+  if (!player.playing) return;
+  player.acc += (ts - player.last) / 1000 * +$("#speed").value; player.last = ts;
+  const k = Math.floor(player.acc);
+  if (k > 0) { player.acc -= k; advance(k); }
+  if (player.playing) requestAnimationFrame(tick);
+}
+$("#playBtn").onclick = () => play(!player.playing);
+$("#restartBtn").onclick = () => { seek(Math.min(60, REPLAY.time.length)); play(true); };
+$("#endBtn").onclick = () => { play(false); seek(REPLAY.time.length); price.timeScale().fitContent(); };
+$("#scrub").oninput = e => { play(false); seek(+e.target.value); };
+
+function hoverTip(chart, sel, html) {
+  const tip = $(sel);
+  chart.subscribeCrosshairMove(p => {
+    if (!p || !p.point || p.time == null) { tip.style.display = "none"; return; }
+    const h = html(p); if (!h) { tip.style.display = "none"; return; }
+    tip.innerHTML = h; tip.style.display = "block";
+    const w = tip.parentElement.clientWidth;
+    tip.style.left = Math.min(p.point.x + 14, w - tip.offsetWidth - 4) + "px";
+    tip.style.top = Math.max(4, p.point.y - 10) + "px";
+  });
+}
+
+// ---------------------------------------------------------------- jobs (walk-forward / leaderboard)
+async function startJob(body) {
+  const r = await fetch("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(await r.text());
+  const { id } = await r.json();
+  return new EventSource(`/api/jobs/${id}/stream`);
+}
+
+let wfSeries;
+$("#runWF").onclick = async () => {
+  err(""); showView("wf");
+  let body; try { body = spec({ kind: "walkforward" }); } catch (e) { return err(e.message); }
+  $("#wfTitle").textContent = `Walk-forward · ${body.strategy} · ${body.interval}`;
+  $("#foldTable tbody").innerHTML = ""; $("#wfKpis").innerHTML = ""; $("#wfBar").style.width = "0";
+  $("#wfStatus").textContent = "Computing signals for every parameter set…";
+  const ch = makeChart("wfChart", true);
+  wfSeries = ch.addLineSeries({ color: css("--s1"), lineWidth: 2, priceLineVisible: false });
+  $("#runWF").disabled = true;
+  const es = await startJob(body).catch(e => { err(e.message); $("#runWF").disabled = false; });
+  if (!es) return;
+  const pts = [];
+  es.onmessage = ev => {
+    const e = JSON.parse(ev.data);
+    if (e.type === "wf_start") $("#wfStatus").textContent = `${e.n_folds} folds × ${e.n_params} parameter sets`;
+    if (e.type === "fold") {
+      $("#wfBar").style.width = (100 * (e.i) / e.n_folds) + "%";
+      $("#wfStatus").textContent = `Fold ${e.i}/${e.n_folds} done`;
+      e.equity.forEach(([t, v]) => { if (!pts.length || t > pts[pts.length - 1].time) pts.push({ time: t, value: v }); });
+      wfSeries.setData(pts); ch.timeScale().fitContent();
+      foldRow(e);
+    }
+    if (e.type === "done") {
+      es.close(); $("#runWF").disabled = false; $("#wfBar").style.width = "100%";
+      const m = e.metrics;
+      $("#wfStatus").textContent = "Finished. Latest params: " + JSON.stringify(e.last_params);
+      $("#wfKpis").innerHTML = [["OOS Sharpe", num(m.sharpe), cls(m.sharpe)], ["OOS CAGR", pct(m.cagr), cls(m.cagr)], ["Total", pct(m.total_return), cls(m.total_return)], ["Max DD", pct(m.max_drawdown), "neg"], ["Trades", m.n_trades, ""], ["Win rate", pct(m.win_rate, 0), ""], ["Profit factor", num(m.profit_factor), ""], ["Param stability", num(m.param_stability), ""]]
+        .map(([k, v, c]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join("");
+    }
+    if (e.type === "error") { es.close(); $("#runWF").disabled = false; err(e.message); }
+  };
+  es.onerror = () => { es.close(); $("#runWF").disabled = false; };
+};
+function foldRow(e) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${e.i}</td><td>${String(e.train_start).slice(0, 10)}</td><td>${String(e.test_start).slice(0, 10)}</td><td>${num(e.train_score)}</td><td class="${cls(e.test_return)}">${pct(e.test_return)}</td><td>${num(e.test_sharpe)}</td><td>${e.test_trades ?? 0}</td><td class="params">${e.params ?? "<i>no param set met min trades → flat</i>"}</td>`;
+  $("#foldTable tbody").appendChild(tr);
+}
+
+// leaderboard
+let lbRunning = false, lbRows = [], lbLines = {};
+function slotFor(name, names) {
+  if (name === "buy_hold") return { color: css("--bh"), dash: 0, width: 3 };
+  const others = names.filter(n => n !== "buy_hold");
+  const k = others.indexOf(name);
+  return k >= 0 && k < SLOTS.length ? { color: css(SLOTS[k]), dash: 0, width: 2 } : { color: css("--muted"), dash: 2, width: 1 };
+}
+function renderLbTable(rows) {
+  rows = rows.slice().sort((a, b) => (b.oos_sharpe ?? -9) - (a.oos_sharpe ?? -9));
+  $("#lbTable tbody").innerHTML = rows.map(r => {
+    const ci = Array.isArray(r.sharpe_ci90) ? r.sharpe_ci90 : String(r.sharpe_ci90 || "").replace(/[()]/g, "").split(",").map(Number);
+    return `<tr><td><b>${r.strategy}</b></td><td class="${cls(r.oos_sharpe)}">${num(r.oos_sharpe)}</td><td>[${num(ci[0])}, ${num(ci[1])}]</td><td>${num(r.dsr)}</td><td class="${cls(r.oos_cagr)}">${pct(r.oos_cagr)}</td><td class="neg">${pct(r.oos_maxdd)}</td><td>${r.oos_trades}</td><td>${pct(r.win_rate, 0)}</td><td>${num(r.profit_factor)}</td><td>${num(r.oos_sharpe_stress)}</td><td>${num(r.grid_median_is_sharpe)}</td><td>${num(r.param_stability)}</td></tr>`;
+  }).join("");
+}
+async function loadSavedLeaderboard() {
+  const iv = $("#interval").value;
+  const rows = await (await fetch(`/api/leaderboard/${iv}`)).json();
+  $("#lbTitle").textContent = `Leaderboard · ${iv}`;
+  $("#lbStatus").textContent = rows.length ? "Saved results from reports/ — press “Leaderboard: all strategies” to re-run live." : "No saved leaderboard for this interval yet.";
+  renderLbTable(rows);
+}
+$("#runLB").onclick = async () => {
+  err(""); showView("lb");
+  let body; try { body = spec({ kind: "leaderboard" }); } catch (e) { return err(e.message); }
+  lbRunning = true; lbRows = []; lbLines = {}; renderLbTable([]);
+  $("#lbTitle").textContent = `Leaderboard · ${body.interval} (running)`;
+  const ch = makeChart("lbChart", true);
+  $("#runLB").disabled = true;
+  const es = await startJob(body).catch(e => { err(e.message); $("#runLB").disabled = false; lbRunning = false; });
+  if (!es) return;
+  let names = [], cur = "", curFolds = 0, nf = 1;
+  es.onmessage = ev => {
+    const e = JSON.parse(ev.data);
+    if (e.type === "lb_start") {
+      names = e.strategies;
+      $("#lbLegend").innerHTML = names.map(n => { const s = slotFor(n, names); return `<span><i style="background:${s.color}"></i>${n}</span>`; }).join("");
+    }
+    if (e.type === "wf_start") {
+      cur = e.strategy; curFolds = 0; nf = e.n_folds;
+      const s = slotFor(cur, names);
+      lbLines[cur] = { s: ch.addLineSeries({ color: s.color, lineWidth: s.width, lineStyle: s.dash, priceLineVisible: false, lastValueVisible: false, title: "" }), pts: [] };
+    }
+    if (e.type === "fold" && lbLines[e.strategy]) {
+      curFolds = e.i;
+      const L = lbLines[e.strategy];
+      e.equity.forEach(([t, v]) => { if (!L.pts.length || t > L.pts[L.pts.length - 1].time) L.pts.push({ time: t, value: v }); });
+      L.s.setData(L.pts); ch.timeScale().fitContent();
+    }
+    if (e.type === "phase") $("#lbStatus").textContent = `${e.strategy}: ${e.phase}…`;
+    if (["wf_start", "fold"].includes(e.type)) {
+      const done = lbRows.length + curFolds / Math.max(nf, 1);
+      $("#lbBar").style.width = (100 * done / Math.max(names.length, 1)) + "%";
+      $("#lbStatus").textContent = `${lbRows.length}/${names.length} strategies done · ${cur}: fold ${curFolds}/${nf}`;
+    }
+    if (e.type === "strategy_done") { lbRows.push(e.row); renderLbTable(lbRows); }
+    if (e.type === "done") {
+      es.close(); lbRunning = false; $("#runLB").disabled = false; $("#lbBar").style.width = "100%";
+      renderLbTable(e.leaderboard); $("#lbTitle").textContent = `Leaderboard · ${body.interval}`;
+      $("#lbStatus").textContent = "Finished — reports/ and best_params.json updated.";
+      fetch("/api/meta").then(r => r.json()).then(m => META = m);
+    }
+    if (e.type === "error") { es.close(); lbRunning = false; $("#runLB").disabled = false; err(e.message); }
+  };
+  es.onerror = () => { es.close(); lbRunning = false; $("#runLB").disabled = false; };
+};
+
+// journal
+async function loadJournal() {
+  const rows = await (await fetch("/api/journal")).json();
+  if (!rows.length) { $("#journalTable thead").innerHTML = ""; $("#journalTable tbody").innerHTML = `<tr><td>No paper runs yet. Try: python -m qbts paper gemini_breakout --interval 1h --best</td></tr>`; return; }
+  const cols = Object.keys(rows[0]);
+  $("#journalTable thead").innerHTML = "<tr>" + cols.map(c => `<th>${c}</th>`).join("") + "</tr>";
+  $("#journalTable tbody").innerHTML = rows.map(r => "<tr>" + cols.map(c => `<td>${r[c] ?? ""}</td>`).join("") + "</tr>").join("");
+}
+$("#reloadJournal").onclick = loadJournal;
+
+init().catch(e => err("Failed to load: " + e));
+</script>
+</body>
+</html>

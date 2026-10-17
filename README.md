@@ -1,0 +1,130 @@
+# TradeQBTS: strategy research and paper trading for D-Wave (QBTS)
+
+A research setup for finding, checking and paper trading swing and day-trade
+strategies on QBTS. The original Gemini spec and starter code are in
+`docs/gemini_initial/`. Its two signals are implemented here as `gemini_mr` and
+`gemini_breakout`, and they are tested against the other strategies under the same rules.
+
+## Quick start
+
+```powershell
+python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m qbts fetch                         # QBTS + IONQ/RGTI/QUBT + QQQ/IWM/VIX + earnings
+.venv\Scripts\python -m qbts list                          # strategies and grid sizes
+.venv\Scripts\python -m qbts backtest rsi2 --interval 1d -p entry_th=5 --trades
+.venv\Scripts\python -m qbts sweep donchian --interval 1h  # in-sample sensitivity only
+.venv\Scripts\python -m qbts walkforward gemini_breakout --interval 1h
+.venv\Scripts\python -m qbts leaderboard --interval 1h     # all strategies -> reports/1h/
+.venv\Scripts\python -m qbts paper gemini_breakout --interval 1h --best --broker sim
+.venv\Scripts\python -m qbts dashboard                     # web UI -> http://127.0.0.1:8050
+.venv\Scripts\python -m pytest -q
+```
+
+## Dashboard (`python -m qbts dashboard`)
+
+A local web app (FastAPI and TradingView lightweight-charts) with four tabs:
+
+- **Backtest replay:** choose a strategy, bar size, parameters (the latest walk-forward pick or the defaults) and costs. The backtest is computed on the server and then animated bar by bar. You see candles with entry and exit markers labelled with each trade's return, the working stop, earnings days, the equity curve vs buy & hold, live stats (return, max drawdown, win rate, current position) and the trade log. Controls: play/pause, speed from 5 to 1000 bars/s, and a slider to jump to any bar.
+- **Walk-forward:** the run streams live. Each fold is added to the table and the out-of-sample equity curve as it finishes.
+- **Leaderboard:** every strategy's walk-forward runs live with a progress bar. The equity lines grow fold by fold and the results table fills in as each strategy completes. When the run finishes it rewrites `reports/<interval>/` and `best_params.json`.
+- **Paper journal:** the `paper_state/journal.csv` decisions, newest first.
+
+Common flags: `--slippage-bps 10`, `--hold-earnings`, `--cash 100000`, `--refresh`, `-p key=value`.
+
+## Architecture
+
+```
+qbts/
+  data.py        yfinance download -> parquet cache (merged, so intraday history grows each fetch)
+                 build_dataset(): QBTS OHLCV + peer closes + VIX + days_to_earnings
+  features.py    causal indicators: RSI, ATR, Bollinger z/%B, RVOL (incl. time-of-day), OBV slope,
+                 52w-low anchored VWAP, session VWAP, peer-basket residual
+  strategies/    swing.py (1d/1h): buy_hold, gemini_mr, gemini_breakout, breakout_plus, rsi2,
+                   bb_revert, donchian, ema_trend, peer_residual
+                 intraday.py (5m/15m/1h, flat every close): orb, vwap_revert, intraday_momentum
+  engine.py      bar-by-bar single-asset engine (timing rules below)
+  metrics.py     Sharpe/Sortino/DD/etc on daily returns, Deflated Sharpe, block-bootstrap CI
+  research.py    sweep, walk-forward optimisation, leaderboard + reports/
+  paper/         broker.py (SimBroker local JSON, AlpacaBroker paper REST) + runner.py
+  dashboard/     FastAPI server + single-page UI (SSE streams for walk-forward progress)
+  cli.py         python -m qbts ...
+tests/           causality of every feature/strategy, fill and stop mechanics, runner
+scripts/         paper_daily.ps1 (Task Scheduler, after close), paper_intraday.ps1 (loop)
+```
+
+### Rules that keep the backtest honest
+- **No lookahead:** a signal is computed at a bar's close and filled at the next bar's open. Tests check that every feature and strategy gives the same output when future bars are removed.
+- **Stops:** stops are checked against each bar's high and low. If the price gaps through a stop, the fill is at the open, not the stop price. If a stop and a target are both hit in the same bar, the stop counts.
+- **Costs:** 10 bps slippage per side by default, plus a 2x cost column in every leaderboard. Shorts pay a 15% annual borrow fee.
+- **Earnings:** positions are closed at the close of the session before each report, and no new entries are opened into it. `--hold-earnings` turns this off. Buy & hold always holds through earnings.
+- **Data:** only data from the 2022-08-08 listing onward is used. Rows before that are SPAC-shell prices.
+- **Parameter choice:** parameters are picked only by walk-forward, never by the full-sample sweep. Parameters chosen on window N are traded unseen on window N+1, and the out-of-sample (OOS) windows are joined into one equity curve.
+- **Overfitting checks:** Deflated Sharpe (adjusted for the number of strategies compared), a 90% bootstrap CI on Sharpe, the median Sharpe across the whole grid, and how often folds pick the same parameters.
+- **Paper = backtest:** the live runner replays the same engine over recent bars and trades towards its final state. Paper trading therefore can't drift from the tested logic. By default it only enters on a fresh signal and never joins a trade late.
+
+## Research plan
+
+| Phase | Goal | Status |
+|---|---|---|
+| 1. Infrastructure | data cache, engine, strategy library, walk-forward, reports, paper runner, tests | done |
+| 2. Baseline sweep | walk-forward leaderboard on 1d / 1h / 15m / 5m | done (results below) |
+| 3. Shortlist | ≥ 0.5 OOS Sharpe after 2x costs, CI not far below 0, broad grid support, sensible DD | in progress |
+| 4. Forward test | 4-8 weeks of paper trading for the shortlist; compare journal vs backtest expectation | next |
+| 5. Refine | regime filter (QQQ/IWM trend, VIX), dilution lockout from SEC EDGAR S-3/424B feed, ensembles, position sizing by vol target | backlog |
+| 6. Intraday data | keep running `fetch` weekly (5m history only goes back 60 days); optionally add Alpaca/Polygon bars for years of minute data | ongoing |
+
+## First results (data through 2026-10-16)
+
+Full tables are in `reports/<interval>/leaderboard.md`, with equity charts, fold choices and trade lists alongside.
+
+**1h bars (OOS 2024-08 → 2026-10, about 2.2 years)**
+
+| strategy | OOS Sharpe | 90% CI | CAGR | max DD | trades | Sharpe @2x cost |
+|---|---|---|---|---|---|---|
+| buy_hold | 1.57 | 0.37 – 2.63 | 269% | −77% | – | 1.56 |
+| ema_trend | 1.22 | −0.08 – 2.34 | 126% | −68% | 72 | 1.15 |
+| **gemini_breakout** | **1.17** | **0.22 – 2.02** | **74%** | **−39%** | 45 | 1.11 |
+| donchian | 0.97 | −0.06 – 1.92 | 65% | −57% | 61 | 0.92 |
+| orb (day trade) | 0.84 | −0.37 – 1.96 | 30% | −27% | 109 | 0.57 |
+| rsi2 / bb_revert / peer_residual / vwap_revert / gemini_mr | ≤ 0.2 | | | | | |
+
+**1d bars (OOS 2023-08 → 2026-10):** buy_hold 1.04 (−72% DD), peer_residual 1.01 (−32% DD, 22 trades),
+rsi2 0.89 (−46% DD); the trend and breakout strategies were weak on daily bars. `gemini_mr` never traded:
+its conditions almost never all line up at once.
+
+**5m/15m:** there are only about 30 OOS sessions, which is far too few to conclude anything. ORB was the only strategy with a positive Sharpe.
+
+### Round 2: `breakout_plus` (2026-10-17)
+This is `gemini_breakout` with three optional filters, each chosen per fold by walk-forward. The **regime** filter requires the trend to be up: QBTS, the peer basket, or QQQ above its 100-bar SMA. **Peer confirmation** requires IONQ/RGTI to be up over the last 5 bars. **Vol-target sizing** scales each position down when volatility is high.
+
+| 1h, OOS 2024-08 → 2026-10 | OOS Sharpe | 90% CI | CAGR | max DD | Sharpe @2x cost | grid median |
+|---|---|---|---|---|---|---|
+| **breakout_plus** | **1.65** | **0.68 – 2.53** | 118% | **−35%** | 1.59 | 1.07 |
+| buy_hold | 1.57 | 0.37 – 2.63 | 269% | −77% | 1.56 | – |
+| gemini_breakout | 1.17 | 0.22 – 2.02 | 74% | −39% | 1.11 | 0.87 |
+
+- In 9 of 13 folds, walk-forward picked the **QBTS-above-its-100-bar-SMA** filter. Only taking breakouts in an uptrend is the improvement that carries the result.
+- `breakout_plus` is in the market only about 8% of the time, so most of the time the capital is free.
+- On daily bars it trades too rarely (7 OOS trades) to judge.
+- Caveat: I designed this variant *after* seeing round 1, on the same history, so its OOS Sharpe is somewhat optimistic. DSR is 0.55, still not significant. Forward paper trading is the real test.
+
+### What this means so far
+1. **No strategy has a statistically proven edge yet.** All Deflated Sharpe values are below 0.95, and most confidence intervals include zero. Buy & hold did best on raw return because of QBTS's 2024-25 rally of roughly 30x.
+2. **On 1h bars, the momentum and breakout strategies look the most promising.** `gemini_breakout` kept most of its OOS Sharpe with about half of buy & hold's drawdown. Its equity curve kept rising through 2025-26 while buy & hold fell more than 70% from its peak. It held up at 2x costs, and its grid median Sharpe (0.87) shows it isn't one lucky parameter set. **This is the top candidate for paper trading.**
+3. **Short-term mean reversion did not work on 1h bars** (rsi2, bb_revert, vwap_revert). That fits how QBTS trades: it moves on news and its momentum persists.
+4. **The fixed-price ideas in the Gemini spec ($11.35 floor, $11.10 stop) can't be backtested** and go stale fast. They were replaced with rolling levels.
+5. **Suggested paper-trade shortlist:** `breakout_plus` 1h (main, see round 2), `gemini_breakout` 1h (control), `peer_residual` 1d (uncorrelated swing), and `orb` 5m (day trade, while intraday history builds up).
+
+## Paper trading
+
+- **SimBroker** (default): a local JSON account in `paper_state/`, filled at the last close plus slippage. It's for testing the plumbing.
+- **Alpaca paper** (a real simulated market, free): copy `.env.example` to `.env`, add your paper keys, then use `--broker alpaca`. The adapter refuses to use any endpoint that isn't paper. Entries are sent with a one-triggers-other (OTO) protective stop.
+- **Daily or 1h bars:** schedule `scripts\paper_daily.ps1 -Strategy gemini_breakout -Interval 1h` to run each bar, or once after 16:05 ET for 1d. For intraday loops, use `scripts\paper_intraday.ps1 -Strategy orb -Interval 5m`.
+- Every decision is logged to `paper_state/journal.csv`. Compare it with the backtest's trade list for the same dates. If live fills drift from the model, the cost assumptions are wrong.
+
+## Known limitations
+- yfinance data is free and unofficial. Intraday history is short, and 1h bars start at :30.
+- The peer-residual strategy uses only IONQ and RGTI. The sympathy relationships may change.
+- There is no dilution (S-3/424B) or news feed yet. This is the largest risk the strategies don't model for a cash-burning small cap.
+- Each walk-forward fold starts flat, and any open position is marked at the fold's end.
+- This is research software for paper trading, not financial advice.

@@ -1,0 +1,14 @@
+train_start,test_start,train_score,params,test_return,test_sharpe,test_trades
+2023-11-17,2024-08-21,0.15592200472003537,"{""sma_len"": 20, ""rvol_th"": 2.2, ""trail_atr_mult"": 3.5, ""regime"": ""none"", ""peer_confirm"": false, ""vol_target"": null}",-0.024513150041032827,-1.3946604815575394,6
+2024-01-22,2024-10-21,0.023012510691127575,"{""sma_len"": 20, ""rvol_th"": 2.2, ""trail_atr_mult"": 3.5, ""regime"": ""peers"", ""peer_confirm"": false, ""vol_target"": null}",1.285598390874891,3.8995294494875177,15
+2024-03-21,2024-12-19,2.272512706022002,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 3.5, ""regime"": ""self"", ""peer_confirm"": false, ""vol_target"": null}",0.07974119642354527,1.489037907703184,4
+2024-05-21,2025-02-24,2.4274955737436694,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 3.5, ""regime"": ""self"", ""peer_confirm"": false, ""vol_target"": null}",-0.08966288545573464,-1.2920039829031165,1
+2024-07-23,2025-04-24,2.6429213073467492,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""none"", ""peer_confirm"": true, ""vol_target"": 0.8}",0.09966243390225538,2.0041135507665913,3
+2024-09-20,2025-06-25,2.8709881034075906,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""self"", ""peer_confirm"": true, ""vol_target"": 0.8}",-0.02148787340600944,-0.36193589559315875,2
+2024-11-19,2025-08-25,2.24203773664982,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""self"", ""peer_confirm"": true, ""vol_target"": null}",0.41521575661689125,4.342375192117792,2
+2025-01-23,2025-10-23,2.075123542798176,"{""sma_len"": 20, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""self"", ""peer_confirm"": true, ""vol_target"": 0.8}",0.028922532534755074,0.909308474647226,2
+2025-03-25,2025-12-23,2.2313299588108664,"{""sma_len"": 20, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""self"", ""peer_confirm"": true, ""vol_target"": 0.8}",0.0,0.0,0
+2025-05-23,2026-02-25,2.000453859224509,"{""sma_len"": 20, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""self"", ""peer_confirm"": false, ""vol_target"": 0.8}",0.03732746384585761,0.7546916181142501,3
+2025-07-25,2026-04-27,2.2595345336930523,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 3.5, ""regime"": ""self"", ""peer_confirm"": false, ""vol_target"": null}",0.47502783953857763,4.560161168409524,4
+2025-09-24,2026-06-26,2.7257337067256326,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 3.5, ""regime"": ""self"", ""peer_confirm"": false, ""vol_target"": null}",0.0154654834321164,0.4428564155864094,2
+2025-11-21,2026-08-26,2.521061289782159,"{""sma_len"": 10, ""rvol_th"": 3.0, ""trail_atr_mult"": 2.5, ""regime"": ""self"", ""peer_confirm"": false, ""vol_target"": 0.8}",0.0,0.0,0

@@ -1,0 +1,248 @@
+"""Local web dashboard: watch backtests replay bar by bar and walk-forward /
+leaderboard runs stream their folds live.
+
+    python -m qbts dashboard            -> http://127.0.0.1:8050
+"""
+from __future__ import annotations
+
+import json
+import math
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from .. import data, research
+from ..config import PAPER_DIR, REPORTS_DIR
+from ..engine import EngineConfig
+from ..strategies import REGISTRY, for_interval, get
+
+STATIC = Path(__file__).parent / "static"
+app = FastAPI(title="QBTS research dashboard")
+_datasets: dict[str, pd.DataFrame] = {}
+_lock = threading.Lock()
+
+
+def clean(o):
+    """JSON-safe: NaN/inf -> None, numpy/pandas scalars -> python."""
+    if isinstance(o, dict):
+        return {str(k): clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [clean(v) for v in o]
+    if isinstance(o, (np.floating, float)):
+        return float(o) if math.isfinite(o) else None
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.bool_,)):
+        return bool(o)
+    if isinstance(o, (pd.Timestamp,)):
+        return str(o)
+    return o
+
+
+def epoch(idx: pd.DatetimeIndex) -> list[int]:
+    """Exchange wall-clock time encoded as UTC seconds (what the chart displays)."""
+    wall = idx.tz_localize(None) if idx.tz is not None else idx
+    return (wall.values.astype("datetime64[s]").astype(np.int64)).tolist()
+
+
+def dataset(interval: str, refresh: bool = False) -> pd.DataFrame:
+    with _lock:
+        if refresh or interval not in _datasets:
+            _datasets[interval] = data.build_dataset(interval, refresh=refresh)
+        return _datasets[interval]
+
+
+def best_params() -> dict:
+    out = {}
+    for d in REPORTS_DIR.glob("*/best_params.json"):
+        try:
+            out[d.parent.name] = json.loads(d.read_text())
+        except Exception:
+            pass
+    return out
+
+
+class RunSpec(BaseModel):
+    strategy: str | None = None
+    interval: str = "1d"
+    params: dict = {}
+    slippage_bps: float = 10.0
+    hold_earnings: bool = False
+    cash: float = 100_000.0
+    refresh: bool = False
+    kind: str = "walkforward"  # jobs: walkforward | leaderboard
+    only: list[str] | None = None
+
+
+def cfg_of(spec: RunSpec) -> EngineConfig:
+    return EngineConfig(initial_cash=spec.cash, slippage_bps=spec.slippage_bps,
+                        earnings_flat_days=None if spec.hold_earnings else 1)
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/meta")
+def meta():
+    intervals = sorted({p.parent.name for p in data.DATA_DIR.glob("*/QBTS.parquet")},
+                       key=lambda s: ["1d", "1h", "30m", "15m", "5m", "1m"].index(s) if s in ["1d", "1h", "30m", "15m", "5m", "1m"] else 99)
+    strategies = [dict(name=s.name, horizon=s.horizon, intervals=list(s.intervals), description=s.description,
+                       defaults=s.defaults, grid=s.grid, n_params=len(s.param_sets())) for s in REGISTRY.values()]
+    return clean(dict(intervals=intervals, strategies=strategies, best=best_params()))
+
+
+@app.post("/api/backtest")
+def backtest(spec: RunSpec):
+    try:
+        st = get(spec.strategy)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    df = dataset(spec.interval, spec.refresh)
+    cfg = cfg_of(spec)
+    res = research.backtest(st, df, spec.params, cfg)
+    bh = research.backtest(get("buy_hold"), df, {}, cfg)
+    t = epoch(df.index)
+    tr = res.trades.copy()
+    if len(tr):
+        tr["entry_t"] = epoch(pd.DatetimeIndex(tr.entry_time))
+        tr["exit_t"] = epoch(pd.DatetimeIndex(tr.exit_time))
+        tr["entry_time"] = tr.entry_time.astype(str)
+        tr["exit_time"] = tr.exit_time.astype(str)
+    eq0 = cfg.initial_cash
+    return clean(dict(
+        strategy=st.name, interval=spec.interval, params={**st.defaults, **spec.params},
+        time=t,
+        ohlc=df[["open", "high", "low", "close"]].round(4).values.tolist(),
+        volume=df["volume"].tolist(),
+        equity=(res.equity / eq0).round(6).tolist(),
+        bh=(bh.equity / eq0).round(6).tolist(),
+        position=np.sign(res.position).tolist(),
+        stop=res.stop_level.round(4).tolist() if res.stop_level is not None else [],
+        trades=tr.to_dict("records"),
+        metrics=research.evaluate(res),
+        bh_metrics=research.evaluate(bh),
+        earnings=_earnings_bars(df),
+    ))
+
+
+def _earnings_bars(df: pd.DataFrame) -> list[int]:
+    """First bar of each earnings reaction session."""
+    if "days_to_earnings" not in df:
+        return []
+    hit = df.index[df["days_to_earnings"].to_numpy() == 0]
+    if not len(hit):
+        return []
+    days = (hit.tz_localize(None) if hit.tz is not None else hit).normalize()
+    first = pd.Series(hit, index=days).groupby(level=0).first()
+    return epoch(pd.DatetimeIndex(list(first)))
+
+
+# ---------------------------------------------------------------- jobs (SSE)
+
+class Job:
+    def __init__(self, spec: RunSpec):
+        self.id = uuid.uuid4().hex[:8]
+        self.spec = spec
+        self.events: list[dict] = []
+        self.done = False
+
+    def emit(self, e: dict):
+        self.events.append(clean({**e, "ts": time.time()}))
+
+    def run(self):
+        spec = self.spec
+        try:
+            df = dataset(spec.interval, spec.refresh)
+            cfg = cfg_of(spec)
+            if spec.kind == "leaderboard":
+                strategies = [get(n) for n in spec.only] if spec.only else for_interval(spec.interval)
+                if REGISTRY["buy_hold"] not in strategies:
+                    strategies.append(REGISTRY["buy_hold"])
+                lb, wfs = research.leaderboard(df, spec.interval, cfg, strategies, progress=self.emit)
+                if not spec.only:
+                    research.write_report(spec.interval, lb, wfs, df, cfg)
+                self.emit(dict(type="done", leaderboard=lb.to_dict("records")))
+            else:
+                st = get(spec.strategy)
+                kw = research.WF_DEFAULTS.get(spec.interval, {})
+                wf = research.walk_forward(st, df, cfg, progress=self.emit, **kw)
+                tr = wf.oos_trades.copy()
+                for c in ("entry_time", "exit_time"):
+                    if c in tr:
+                        tr[c] = tr[c].astype(str)
+                self.emit(dict(type="done", metrics=wf.metrics, last_params=wf.last_params,
+                               trades=tr.to_dict("records")))
+        except Exception as exc:
+            self.emit(dict(type="error", message=f"{type(exc).__name__}: {exc}"))
+        finally:
+            self.done = True
+
+
+JOBS: dict[str, Job] = {}
+
+
+@app.post("/api/jobs")
+def start_job(spec: RunSpec):
+    if spec.kind == "walkforward" and spec.strategy not in REGISTRY:
+        raise HTTPException(404, f"unknown strategy {spec.strategy}")
+    job = Job(spec)
+    JOBS[job.id] = job
+    threading.Thread(target=job.run, daemon=True).start()
+    return {"id": job.id}
+
+
+@app.get("/api/jobs/{job_id}/stream")
+def stream(job_id: str):
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "no such job")
+
+    def gen():
+        i, last_beat = 0, time.time()
+        while True:
+            while i < len(job.events):
+                yield f"data: {json.dumps(job.events[i])}\n\n"
+                i += 1
+            if job.done and i >= len(job.events):
+                return
+            if time.time() - last_beat > 10:
+                yield ": keepalive\n\n"
+                last_beat = time.time()
+            time.sleep(0.1)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/journal")
+def journal():
+    path = PAPER_DIR / "journal.csv"
+    if not path.exists():
+        return []
+    return clean(pd.read_csv(path).tail(500).iloc[::-1].to_dict("records"))
+
+
+@app.get("/api/leaderboard/{interval}")
+def saved_leaderboard(interval: str):
+    path = REPORTS_DIR / interval / "leaderboard.csv"
+    if not path.exists():
+        return []
+    return clean(pd.read_csv(path).to_dict("records"))
+
+
+def serve(host: str = "127.0.0.1", port: int = 8050, open_browser: bool = True):
+    import uvicorn
+    import webbrowser
+
+    if open_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(f"http://{host}:{port}")).start()
+    uvicorn.run(app, host=host, port=port, log_level="warning")

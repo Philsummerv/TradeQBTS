@@ -1,0 +1,85 @@
+{
+  "orb": {
+    "or_minutes": 60,
+    "cutoff_minutes": 180,
+    "stop_mode": "low",
+    "tp_r": 1.0,
+    "rvol_th": 0.0,
+    "allow_short": false
+  },
+  "vwap_revert": {
+    "k": 1.0,
+    "skip_minutes": 15,
+    "stop_atr_mult": 1.5,
+    "allow_short": false
+  },
+  "buy_hold": {},
+  "gemini_mr": {
+    "floor_len": 252,
+    "floor_band": 0.2,
+    "z_th": -1.5,
+    "pctb_th": 0.05,
+    "rsi_len": 14,
+    "rsi_th": 40,
+    "rvol_th": 1.3,
+    "exit_len": 10,
+    "stop_buf": 0.022,
+    "vix_max": 22.0,
+    "max_hold_bars": 20
+  },
+  "gemini_breakout": {
+    "sma_len": 10,
+    "rvol_th": 3.0,
+    "obv_n": 10,
+    "avwap_len": 252,
+    "vix_max": 22.0,
+    "trail_atr_mult": 2.5,
+    "take_profit_pct": 0.3
+  },
+  "rsi2": {
+    "rsi_len": 2,
+    "entry_th": 5,
+    "exit_th": 50,
+    "trend_len": 0,
+    "max_hold_bars": 10
+  },
+  "bb_revert": {
+    "n": 20,
+    "z_entry": 1.5,
+    "z_exit": 0.0,
+    "stop_atr_mult": 2.0,
+    "allow_short": false
+  },
+  "donchian": {
+    "entry_n": 10,
+    "exit_n": 5,
+    "trail_atr_mult": 2.0,
+    "allow_short": false
+  },
+  "ema_trend": {
+    "fast": 10,
+    "slow": 30,
+    "stop_atr_mult": 3.0,
+    "allow_short": false
+  },
+  "peer_residual": {
+    "k": 10,
+    "th": 2.0,
+    "beta_n": 60,
+    "max_hold_bars": 5,
+    "allow_short": false
+  },
+  "breakout_plus": {
+    "sma_len": 10,
+    "rvol_th": 3.0,
+    "obv_n": 10,
+    "avwap_len": 252,
+    "vix_max": 22.0,
+    "trail_atr_mult": 2.5,
+    "take_profit_pct": 0.3,
+    "regime": "self",
+    "regime_len": 100,
+    "peer_confirm": false,
+    "vol_target": 0.8
+  }
+}

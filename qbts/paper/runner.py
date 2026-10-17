@@ -1,0 +1,143 @@
+"""Live paper-trading loop.
+
+The live decision is produced by running the *same* backtest engine over
+recent history and reading its final state, so paper trading cannot drift
+from the logic that was validated. The runner then reconciles the broker
+position to that state.
+
+By default it only acts on FRESH entries (a signal on the latest closed bar);
+if the model has been in a trade for days when you start, it waits rather than
+joining late. Exits are always honoured.
+"""
+from __future__ import annotations
+
+import csv
+import logging
+import math
+import time
+
+import numpy as np
+import pandas as pd
+
+from ..config import INTRADAY, PAPER_DIR, TICKER, TZ
+from ..data import build_dataset
+from ..engine import EngineConfig
+from ..features import atr
+from ..research import backtest
+from ..strategies import get
+from .broker import Broker
+
+log = logging.getLogger(__name__)
+
+BAR_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
+
+
+def now_et() -> pd.Timestamp:
+    return pd.Timestamp.now(tz=TZ)
+
+
+def drop_incomplete_bar(df: pd.DataFrame, interval: str, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    now = now or now_et()
+    last = df.index[-1]
+    if interval in INTRADAY:
+        end = last + pd.Timedelta(minutes=BAR_MINUTES[interval])
+        end = min(end, last.normalize() + pd.Timedelta(hours=16))
+        return df.iloc[:-1] if end > now else df
+    is_today = last.date() == now.date()
+    return df.iloc[:-1] if is_today and (now.hour * 60 + now.minute) < 16 * 60 + 5 else df
+
+
+def journal(row: dict) -> None:
+    path = PAPER_DIR / "journal.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with path.open("a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(row))
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
+def run_once(strategy_name: str, interval: str, params: dict, broker: Broker,
+             cfg: EngineConfig = EngineConfig(), join_existing: bool = False, refresh: bool = True) -> dict:
+    s = get(strategy_name)
+    df = drop_incomplete_bar(build_dataset(interval, refresh=refresh), interval)
+    res = backtest(s, df, params, cfg)
+    fs = res.final_state
+    ecfg = cfg.with_params(s.engine_params(params))
+    bar = df.iloc[-1]
+    price = float(bar["close"])
+    fresh = fs["pending_target"] is not None
+    model_side = int(fs["pending_target"]) if fresh else int(np.sign(fs["shares"]))
+
+    if hasattr(broker, "mark"):
+        broker.check_stops(TICKER, float(bar["low"]), float(bar["high"]))
+        broker.mark(TICKER, price)
+    cur = broker.position(TICKER)
+    cur_side = int(np.sign(cur))
+    action, qty = "hold", 0.0
+
+    if model_side != cur_side:
+        if model_side == 0:
+            action, qty = "exit", -cur
+        elif not fresh and not join_existing:
+            action = "wait_for_fresh_entry"
+        else:
+            stop = fs["pending_stop"] if fresh else fs["stop"]
+            if (stop is None or not np.isfinite(stop)) and ecfg.stop_atr_mult:
+                stop = price - model_side * ecfg.stop_atr_mult * float(atr(df, ecfg.atr_len).iloc[-1])
+            stop = float(stop) if stop is not None and np.isfinite(stop) else None
+            eq = broker.equity()
+            size = 1.0
+            sig = s.signals(df, **{**s.defaults, **params})
+            if "size" in sig and np.isfinite(sig["size"].iloc[-1]):
+                size = float(sig["size"].iloc[-1])
+            n = eq * ecfg.alloc * size / price
+            if ecfg.risk_per_trade and stop:
+                n = min(n, eq * ecfg.risk_per_trade / abs(price - stop))
+            target_qty = model_side * math.floor(n)
+            qty = target_qty - cur
+            action = "enter_long" if model_side > 0 else "enter_short"
+            if qty:
+                broker.market_order(TICKER, qty, price, stop=stop)
+            fs["stop"] = stop
+        if action == "exit" and qty:
+            broker.market_order(TICKER, qty, price)
+    elif cur != 0 and fs["stop"] is not None and np.isfinite(fs["stop"]):
+        broker.set_stop(TICKER, cur, float(fs["stop"]))
+        action = "update_stop"
+
+    row = dict(
+        run_time=now_et().isoformat(timespec="seconds"), strategy=strategy_name, interval=interval,
+        bar_time=str(df.index[-1]), close=price, model_side=model_side, fresh_signal=fresh,
+        position_before=cur, action=action, qty=qty,
+        stop=None if fs["stop"] is None or not np.isfinite(fs["stop"]) else round(float(fs["stop"]), 4),
+        equity=round(broker.equity(), 2),
+    )
+    journal(row)
+    log.info("%s", row)
+    return row
+
+
+def market_open(t: pd.Timestamp) -> bool:
+    return t.weekday() < 5 and (9 * 60 + 30) <= t.hour * 60 + t.minute < 16 * 60
+
+
+def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: EngineConfig = EngineConfig(),
+         join_existing: bool = False) -> None:
+    """Intraday: wake ~30s after each bar closes during market hours."""
+    if interval not in INTRADAY:
+        raise ValueError("use --once from a scheduler for daily bars (run after 16:05 ET)")
+    step = BAR_MINUTES[interval]
+    while True:
+        t = now_et()
+        if market_open(t - pd.Timedelta(minutes=1)):
+            try:
+                run_once(strategy_name, interval, params, broker, cfg, join_existing)
+            except Exception:
+                log.exception("paper run failed")
+        t = now_et()
+        mins = t.hour * 60 + t.minute - 570  # bars are aligned to the 09:30 open
+        nxt = (mins // step + 1) * step + 570
+        wake = t.normalize() + pd.Timedelta(minutes=nxt, seconds=30)
+        time.sleep(max(5.0, (wake - now_et()).total_seconds()))

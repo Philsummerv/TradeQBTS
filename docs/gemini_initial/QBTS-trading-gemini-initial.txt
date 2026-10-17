@@ -1,0 +1,254 @@
+```markdown
+# Quantitative Strategy Specification: QBTS (D-Wave Quantum Inc.)
+**Target Asset:** [D-Wave Quantum Inc. (QBTS)](https://finance.yahoo.com/quote/QBTS/)  
+**Exchange:** NasdaqGS | **Currency:** USD  
+**Asset Class / Profile:** Micro/Small-Cap Quantum Hardware, High-Beta Speculative Growth  
+**Model Architecture:** Multi-Factor Regime-Filtered Mean Reversion & Catalyst Momentum  
+
+---
+
+## 1. Asset Profile & Baseline Metrics
+
+The following structural parameters establish the execution environment, volatility thresholds, and sizing bounds:
+
+```yaml
+asset_metadata:
+  ticker: "QBTS"
+  primary_exchange: "NASDAQ"
+  current_price_baseline: 11.80
+  52_week_range: [11.35, 39.68]
+  structural_support_floor: 11.35
+  market_cap: 4.483B
+  beta_5y_monthly: 2.17
+  shares_volume_avg_20d: 16733995
+  shares_volume_intraday: 13771870
+  bid_ask_spread_context: [11.75, 15.39] # Monitor intraday liquidity gaps
+  diluted_eps_ttm: -0.69
+  ttm_revenue: 12.43M
+  quarterly_burn_net_loss: -48.03M
+  cash_and_equivalents: 546.21M
+  levered_free_cash_flow_ttm: -73.38M
+  next_earnings_date_est: "2026-11-05"
+
+```
+
+---
+
+## 2. Ingestion Feeds & Market Architecture
+
+### Data Streams Required
+
+1. **Primary Tick / Bar Feeds:**
+* `QBTS`: 1-minute OHLCV, Level 2 top-of-book order book depth, tick-level trade tape.
+
+
+2. **Peer Quantum Basket (Sympathy & Relative Strength):**
+* `IONQ` ([IonQ, Inc.](https://finance.yahoo.com/quote/IONQ/)) — Trapped Ion peer leader.
+* `RGTI` ([Rigetti Computing, Inc.](https://finance.yahoo.com/quote/RGTI/)) — Superconducting peer.
+* `QUBT` ([Quantum Computing Inc.](https://finance.yahoo.com/quote/QUBT/)) — Small-cap quantum sympathy.
+
+
+3. **Macro / Risk-Regime Benchmarks:**
+* `QQQ` (Nasdaq 100 proxy)
+* `IWM` (Russell 2000 small-cap proxy)
+* `^VIX` ([CBOE Volatility Index](https://finance.yahoo.com/quote/%5EVIX/))
+
+
+4. **Alternative Event Scrapers:**
+* SEC EDGAR RSS feed: S-3, S-3/A, 424B (ATM/Shelf dilution filings), Form 4 (insider buys/sales), 8-K.
+* Business Wire / PR Newswire API: Keywords: `annealing`, `Advantage2`, `SkyWater`, `commercial delivery`, `DoD`.
+
+
+
+---
+
+## 3. Mathematical Feature Engineering
+
+The feature vector $X_t$ combines volatility normalization, liquidity concentration, anchored VWAPs, and cross-asset beta residuals.
+
+### Factor 1: Normalized Volatility & Dynamic Band Distance
+
+$$\text{NATR}_t = \frac{\text{ATR}_t(14)}{P_t} \times 100$$
+
+$$Z_{\text{SMA}}(t, 20) = \frac{P_t - \text{SMA}_{20}(P_t)}{\sigma_{20}(P_t)}$$
+
+$$\%B_t = \frac{P_t - \text{LowerBand}_{20, 2\sigma}}{\text{UpperBand}_{20, 2\sigma} - \text{LowerBand}_{20, 2\sigma}}$$
+
+### Factor 2: Relative Volume & Liquidity Imbalance
+
+$$\text{RVOL}_t = \frac{V_t}{\frac{1}{20}\sum_{i=1}^{20} V_{t-i}}$$
+
+$$\text{OBV}_t = \text{OBV}_{t-1} + \begin{cases} V_t & \text{if } P_t > P_{t-1} \\ 0 & \text{if } P_t = P_{t-1} \\ -V_t & \text{if } P_t < P_{t-1} \end{cases}$$
+
+$$\text{Slope}_{\text{OBV}}(t, 10) = \frac{\sum_{i=0}^9 (i - \bar{x})(\text{OBV}_{t-i} - \overline{\text{OBV}})}{\sum_{i=0}^9 (i - \bar{x})^2}$$
+
+### Factor 3: Event-Anchored VWAP (AVWAP)
+
+$$\text{AVWAP}_{t, t_0} = \frac{\sum_{\tau=t_0}^t P_\tau \cdot V_\tau}{\sum_{\tau=t_0}^t V_\tau}$$
+
+
+*Anchor Events ($t_0$):*
+
+* Anchor A: Rolling 52-Week Low timestamp ($P = 11.35$).
+* Anchor B: Last quarterly earnings release (Q2 2026).
+* Anchor C: Intraday market open ($09:30:00\text{ EDT}$).
+
+### Factor 4: Peer Sympathy Residual Spread
+
+$$\Delta \text{Spread}_{\text{QBTS, IONQ}}(t) = R_{\text{QBTS}}(t, \Delta t) - \beta_{\text{rolling}} \cdot R_{\text{IONQ}}(t, \Delta t)$$
+
+
+*Where $R(t, \Delta t)$ is the log return over a 15-minute or 1-hour window.*
+
+---
+
+## 4. Operational Regimes & Execution Rules
+
+### Regime Filters (Risk Gates)
+
+The execution engine must check the following Boolean conditions prior to opening any long exposure:
+
+* **Volatility Gate:** If $VIX_t > 22.0$, suppress breakout models; allow only oversold mean-reversion with half-size allocations ($0.5 \times$).
+* **Dilution Lockout:** If an SEC S-3, 424B, or ATM offering filing is published for `QBTS`, freeze all long entries for 72 trading hours.
+* **Earnings Binary Risk Window:** If $\text{DaysToEarnings} \le 2$, liquidate all existing swing positions by market close and halt entries until Q3 numbers cross the tape.
+
+---
+
+### Signal Logic A: Structural Mean-Reversion (52-Week Floor Defense)
+
+* **Trigger Conditions:**
+1. $P_t \in [11.35, 11.75]$ (approaching structural support).
+2. $Z_{\text{SMA}}(t, 20) \le -1.85$ AND $\%B_t \le 0.05$.
+3. $\text{RSI}_{14} \le 32$ with bullish divergence on 15-min chart (price creates lower low while RSI creates higher low).
+4. Intraday $\text{RVOL} \ge 1.3$.
+
+
+* **Trade Management:**
+* **Stop-Loss:** Fixed structural stop at **$11.10** (~5.5% below entry, protecting against a break of the 52-week low at $11.35$).
+* **Target 1 (50% trim):** Intraday $\text{AVWAP}_{\text{Day}}$ or 20-period EMA.
+* **Target 2 (Runner exit):** Re-test of 20-day SMA ($~\$14.50 - \$16.00$).
+
+
+
+---
+
+### Signal Logic B: Volume Expansion Breakout (Catalyst Momentum)
+
+* **Trigger Conditions:**
+1. $P_t$ breaks above the 20-day SMA and holds above $\text{AVWAP}_{52\text{W Low}}$.
+2. $\text{RVOL} \ge 2.2$ on 1-hour consolidated bars.
+3. $\text{Slope}_{\text{OBV}}(t, 10) > 0$.
+4. Positive NLP sentiment confirmation on PR feeds (e.g., system deployment or commercial contract).
+
+
+* **Trade Management:**
+* **Stop-Loss:** Trailing $1.5 \times \text{ATR}(14)$ or stop below the breakout candle low.
+* **Profit Target:** Dynamic scale-out at $+15\%$ and $+30\%$.
+
+
+
+---
+
+## 5. Python System Blueprint (Starter Skeleton)
+
+Use this structure to initialize the backtesting and execution engine:
+
+```python
+import numpy as np
+import pandas as pd
+from dataclasses import dataclass
+from typing import Dict, Any
+
+@dataclass
+class QBTSStrategyConfig:
+    ticker: str = "QBTS"
+    support_floor: float = 11.35
+    stop_price: float = 11.10
+    vix_max_threshold: float = 22.0
+    rvol_min_mean_reversion: float = 1.3
+    rvol_min_breakout: float = 2.2
+    max_days_to_earnings: int = 2
+
+class QBTSFeatureEngine:
+    def __init__(self, data: pd.DataFrame):
+        self.df = data
+
+    def compute_technical_factors(self) -> pd.DataFrame:
+        df = self.df.copy()
+        
+        # 1. Normalized ATR
+        high_low = df['high'] - df['low']
+        high_close = np.abs(df['high'] - df['close'].shift())
+        low_close = np.abs(df['low'] - df['close'].shift())
+        tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+        df['atr_14'] = tr.rolling(window=14).mean()
+        df['natr'] = (df['atr_14'] / df['close']) * 100.0
+
+        # 2. Bollinger Band Z-Score and %B
+        df['sma_20'] = df['close'].rolling(window=20).mean()
+        df['std_20'] = df['close'].rolling(window=20).std()
+        df['z_score'] = (df['close'] - df['sma_20']) / df['std_20']
+        upper_band = df['sma_20'] + (2.0 * df['std_20'])
+        lower_band = df['sma_20'] - (2.0 * df['std_20'])
+        df['pct_b'] = (df['close'] - lower_band) / (upper_band - lower_band)
+
+        # 3. Relative Volume (RVOL)
+        df['vol_sma_20'] = df['volume'].rolling(window=20).mean()
+        df['rvol'] = df['volume'] / df['vol_sma_20']
+
+        # 4. On-Balance Volume (OBV)
+        obv_direction = np.where(df['close'] > df['close'].shift(1), 1, 
+                                 np.where(df['close'] < df['close'].shift(1), -1, 0))
+        df['obv'] = (obv_direction * df['volume']).cumsum()
+
+        return df
+
+    @staticmethod
+    def calculate_anchored_vwap(df: pd.DataFrame, anchor_idx: int) -> pd.Series:
+        anchor_df = df.iloc[anchor_idx:].copy()
+        pv = anchor_df['close'] * anchor_df['volume']
+        avwap = pv.cumsum() / anchor_df['volume'].cumsum()
+        return avwap
+
+class QBTSExecutionAgent:
+    def __init__(self, config: QBTSStrategyConfig):
+        self.config = config
+
+    def evaluate_entry(self, current_bar: Dict[str, Any], vix_value: float, days_to_earnings: int) -> str:
+        # Check Global Regime Safety Gates
+        if days_to_earnings <= self.config.max_days_to_earnings:
+            return "HOLD_CASH_EARNINGS_RISK"
+        if vix_value > self.config.vix_max_threshold:
+            return "RESTRICT_LONG_HIGH_VOLATILITY"
+
+        # Signal Logic A: 52-Week Support Mean Reversion
+        near_floor = self.config.support_floor <= current_bar['close'] <= (self.config.support_floor * 1.04)
+        oversold = current_bar['z_score'] <= -1.85 and current_bar['pct_b'] <= 0.05
+        vol_confirmed = current_bar['rvol'] >= self.config.rvol_min_mean_reversion
+
+        if near_floor and oversold and vol_confirmed:
+            return "ENTER_LONG_MEAN_REVERSION"
+
+        # Signal Logic B: Trend Breakout
+        breakout = current_bar['close'] > current_bar['sma_20']
+        expansion_vol = current_bar['rvol'] >= self.config.rvol_min_breakout
+
+        if breakout and expansion_vol:
+            return "ENTER_LONG_BREAKOUT"
+
+        return "NO_SIGNAL"
+
+```
+
+---
+
+## 6. Implementation Checklist for the AI Agent
+
+1. **Backtesting Framework:** Configure backtesting environment using VectorBT, Backtrader, or NautilusTrader across 2024–2026 data.
+2. **Slippage & Spread Simulation:** Model realistic execution frictions: QBTS exhibits variable bid-ask spreads during market open/close auctions; apply a minimum 0.5%–1.0% modeled slippage penalty per round-trip.
+3. **Short-Exemption & Borrow Fee Accounting:** If extending this pipeline to short breakout failures, verify borrow fee rates (hard-to-borrow fees on quantum micro-caps frequently exceed 15%–40% annualized).
+4. **SEC Event Pipeline Integration:** Connect an asynchronous listener to SEC EDGAR for real-time Form 8-K / S-3 alerts to trigger the dilution kill-switch.
+
+```
+
+```

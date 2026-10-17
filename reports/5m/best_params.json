@@ -1,0 +1,23 @@
+{
+  "orb": {
+    "or_minutes": 15,
+    "cutoff_minutes": 180,
+    "stop_mode": "mid",
+    "tp_r": 2.0,
+    "rvol_th": 0.0,
+    "allow_short": true
+  },
+  "vwap_revert": {
+    "k": 3.0,
+    "skip_minutes": 60,
+    "stop_atr_mult": 3.0,
+    "allow_short": true
+  },
+  "intraday_momentum": {
+    "signal_minutes": 30,
+    "entry_minutes": 300,
+    "th": 0.0,
+    "allow_short": true
+  },
+  "buy_hold": {}
+}
