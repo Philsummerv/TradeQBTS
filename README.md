@@ -5,6 +5,8 @@ strategies on QBTS. The original Gemini spec and starter code are in
 `docs/gemini_initial/`. Its two signals are implemented here as `gemini_mr` and
 `gemini_breakout`, and they are tested against the other strategies under the same rules.
 
+**What is being paper traded right now, in plain English:** [`docs/CURRENT_STRATEGY.md`](docs/CURRENT_STRATEGY.md).
+
 ## Quick start
 
 ```powershell
