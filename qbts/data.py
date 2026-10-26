@@ -8,6 +8,7 @@ beyond what the API exposes at any single moment.
 from __future__ import annotations
 
 import logging
+import time
 
 import numpy as np
 import pandas as pd
@@ -45,21 +46,28 @@ def _normalize(raw: pd.DataFrame, interval: str) -> pd.DataFrame:
     return df[~df.index.duplicated(keep="last")].sort_index().astype(float)
 
 
-def download(sym: str, interval: str) -> pd.DataFrame:
+def download(sym: str, interval: str, retries: int = 3, backoff: float = 20.0) -> pd.DataFrame:
+    """yfinance often returns nothing for a minute or so after the PC wakes from
+    sleep (no network yet), so empty results are retried with a growing pause."""
     import yfinance as yf
 
-    raw = yf.download(
-        sym,
-        period=YF_PERIODS[interval],
-        interval=interval,
-        auto_adjust=True,
-        prepost=False,
-        progress=False,
-        multi_level_index=False,
-    )
-    if raw is None or raw.empty:
-        raise RuntimeError(f"no data returned for {sym} {interval}")
-    return _normalize(raw, interval)
+    for attempt in range(retries):
+        raw = yf.download(
+            sym,
+            period=YF_PERIODS[interval],
+            interval=interval,
+            auto_adjust=True,
+            prepost=False,
+            progress=False,
+            multi_level_index=False,
+            timeout=30,
+        )
+        if raw is not None and not raw.empty:
+            return _normalize(raw, interval)
+        if attempt < retries - 1:
+            log.warning("no data for %s %s, retrying in %.0fs", sym, interval, backoff * (attempt + 1))
+            time.sleep(backoff * (attempt + 1))
+    raise RuntimeError(f"no data returned for {sym} {interval}")
 
 
 def fetch(sym: str, interval: str) -> pd.DataFrame:

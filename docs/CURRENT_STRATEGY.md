@@ -92,6 +92,9 @@ picked these exact settings in only ~23% of folds.
 - **Schedule:** Windows task "TradeQBTS paper shortlist", weekdays 09:15 ET. It fetches data,
   then decides at 09:20 (pre-open) and ~30 s after every hourly bar closes
   (10:30 … 15:30 and the 16:00 close), then exits at 16:05.
+- **Keeping the PC up:** the task wakes the PC at 09:15 (usually only works when plugged in), and the
+  script blocks idle sleep until 16:05. Closing the lid still sleeps it. Downloads retry after a wake,
+  and Python is restarted every 2 minutes if it crashes (e.g. Smart App Control blocking a DLL).
 - **Same logic as the backtest:** each decision re-runs the backtest engine over recent history
   and moves the account to the engine's state. It only enters on a *fresh* signal; it never
   joins a trade late. Exits are always honoured.

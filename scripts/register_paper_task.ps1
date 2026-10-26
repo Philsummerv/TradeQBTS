@@ -5,7 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$root\scripts\paper_shortlist.ps1`"" -WorkingDirectory $root
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At 9:15am
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Hours 8)
 Register-ScheduledTask -TaskName "TradeQBTS paper shortlist" -Action $action -Trigger $trigger -Settings $settings `
     -Description "Paper trades paper_shortlist.json (breakout_plus, donchian) on QBTS 1h bars in sim accounts" | Out-Null

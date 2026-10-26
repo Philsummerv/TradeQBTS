@@ -203,7 +203,15 @@ def _bar_loop(interval: str, step_fn, until: str | None = None) -> None:
             wake = pre
         if stop_at is not None:
             wake = min(wake, stop_at)
-        time.sleep(max(5.0, (wake - now_et()).total_seconds()))
+        _sleep_until(wake)
+
+
+def _sleep_until(wake: pd.Timestamp) -> None:
+    """Sleep in short steps against the wall clock. One long time.sleep() can run
+    late after the PC resumes from standby, which would skip whole bars."""
+    time.sleep(5.0)
+    while (left := (wake - now_et()).total_seconds()) > 0:
+        time.sleep(min(60.0, left))
 
 
 def loop(strategy_name: str, interval: str, params: dict, broker: Broker, cfg: EngineConfig = EngineConfig(),
